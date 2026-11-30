@@ -15,6 +15,7 @@ if (label.startsWith("frame-")) {
   document.documentElement.style.background = "#fff";
   document.body.style.cssText = "margin:0;height:100vh;background:#fff;box-shadow:inset 0 0 0 1px rgb(0 0 0 / 0.45)";
 } else if (label.startsWith("overlay-")) {
+  document.documentElement.classList.add("overlay-page");
   const { default: Overlay } = await import("./Overlay.vue");
   createApp(Overlay).mount("#app");
 } else if (label === "toast") {

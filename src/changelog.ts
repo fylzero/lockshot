@@ -7,6 +7,15 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.6.3",
+    date: "November 30, 2026",
+    notes: [
+      "Capture Area keeps the crosshair pointer reliably from the moment the overlay appears and as you move the mouse across displays, instead of reverting to the arrow.",
+      "Capture Window now shows a camera pointer instead of a crosshair, matching macOS Screenshot.",
+      "Scrolling Capture uses the target ring directly as the pointer, so it moves with zero lag and no separate arrow pointer behind it.",
+    ],
+  },
+  {
     version: "1.6.2",
     date: "November 25, 2026",
     notes: [

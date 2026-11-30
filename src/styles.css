@@ -1543,7 +1543,46 @@ button.link:hover {
 /* ---- Capture overlay ---- */
 
 /* The system crosshair cursor, drawn by macOS with the pointer itself, so it
-   never trails the mouse the way page-drawn guide lines would. */
+   never trails the mouse the way page-drawn guide lines would. Keep it on the
+   whole overlay document so WebKit never computes an arrow cursor anywhere. */
+:root.overlay-page,
+:root.overlay-page body,
+:root.overlay-page * {
+  cursor: crosshair !important;
+}
+
+/* Capture Window picks whole windows with a click, so show a camera pointer
+   (matching macOS Screenshot) instead of a pixel-aiming crosshair. */
+:root.overlay-page.overlay-camera,
+:root.overlay-page.overlay-camera body,
+:root.overlay-page.overlay-camera * {
+  cursor: url("./assets/camera-cursor-1x.png") 16 17, pointer !important;
+  cursor: -webkit-image-set(
+    url("./assets/camera-cursor-1x.png") 1x,
+    url("./assets/camera-cursor-2x.png") 2x
+  ) 16 17, pointer !important;
+  cursor: image-set(
+    url("./assets/camera-cursor-1x.png") 1x,
+    url("./assets/camera-cursor-2x.png") 2x
+  ) 16 17, pointer !important;
+}
+
+/* Scrolling Capture uses the target ring directly as the hardware cursor so it
+   tracks the pointer with zero lag and no second cursor on top of it. */
+:root.overlay-page.overlay-scroll,
+:root.overlay-page.overlay-scroll body,
+:root.overlay-page.overlay-scroll * {
+  cursor: url("./assets/scroll-cursor-1x.png") 16 16, crosshair !important;
+  cursor: -webkit-image-set(
+    url("./assets/scroll-cursor-1x.png") 1x,
+    url("./assets/scroll-cursor-2x.png") 2x
+  ) 16 16, crosshair !important;
+  cursor: image-set(
+    url("./assets/scroll-cursor-1x.png") 1x,
+    url("./assets/scroll-cursor-2x.png") 2x
+  ) 16 16, crosshair !important;
+}
+
 .overlay {
   position: fixed;
   inset: 0;
@@ -1577,20 +1616,6 @@ button.link:hover {
   outline: 2px solid rgb(120 170 255);
   outline-offset: -2px;
   background: rgb(90 150 255 / 0.28);
-  pointer-events: none;
-}
-
-/* Scrolling Capture: where a click on the highlighted window will scroll. */
-.overlay-spot {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 2px rgb(60 120 255),
-    0 1px 6px rgb(0 0 0 / 0.5);
   pointer-events: none;
 }
 

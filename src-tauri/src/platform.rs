@@ -503,119 +503,669 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
     });
 }
 
-/**
- * Show a window fully transparent, or make it opaque again. A capture
- * overlay is kept hidden between captures, and macOS does not repaint a
- * hidden webview, so showing it straight away could flash the last capture's
- * frozen screen for a frame before the new one is drawn (issue #40). It is
- * shown see-through first and made opaque once the new frame has rendered.
- */
-#[cfg(target_os = "macos")]
-pub fn show_window_with_alpha(window: &tauri::WebviewWindow, alpha: f64, show: bool) {
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        if let Ok(ns_window) = target.ns_window() {
-            let ns_window = ns_window as *mut AnyObject;
-            if !ns_window.is_null() {
-                unsafe {
-                    /*
-                     * A window at alpha 0 does not count as under the mouse,
-                     * and it becomes key while still see-through, so AppKit
-                     * put up the cursor of whatever was behind it: the arrow,
-                     * until the mouse moved (issue #44). Taking mouse events
-                     * regardless keeps it under the pointer from the start.
-                     */
-                    let _: () = msg_send![ns_window, setIgnoresMouseEvents: false];
-                    let _: () = msg_send![ns_window, setAlphaValue: alpha];
-                }
-            }
-        }
-        /* After the alpha, on the same main thread turn, so it never shows opaque. */
-        if show {
-            let _ = target.show();
-        }
-    });
+/// Pointer position inside an overlay window, in CSS pixels from its top-left.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct OverlayPointer {
+    pub x: f64,
+    pub y: f64,
 }
 
-/*
- * Answers AppKit's cursorUpdate: with the crosshair. It owns a tracking area
- * over each capture overlay's webview; see `crosshair_over`.
- */
-#[cfg(target_os = "macos")]
-objc2::define_class!(
-    #[unsafe(super(objc2::runtime::NSObject))]
-    #[name = "LockshotCrosshair"]
-    struct CrosshairOwner;
+/// Which cursor the capture overlay displays while active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayCursor {
+    Crosshair,
+    Camera,
+    Scroll,
+}
 
-    impl CrosshairOwner {
-        #[unsafe(method(cursorUpdate:))]
-        fn cursor_update(&self, _event: *mut objc2::runtime::AnyObject) {
-            use objc2::runtime::AnyObject;
-            use objc2::{class, msg_send};
-            unsafe {
-                let cursor: *mut AnyObject = msg_send![class!(NSCursor), crosshairCursor];
-                if !cursor.is_null() {
-                    let _: () = msg_send![cursor, set];
-                }
-            }
+/// Pure check for whether a global AppKit point (bottom-left origin) falls
+/// inside an overlay frame, converting to CSS pixels from the frame's top-left.
+/// `screen_above` / `screen_right` are whether another display sits directly
+/// above or to the right of this frame.
+#[cfg(any(target_os = "macos", test))]
+fn point_in_frame(
+    mouse: (f64, f64),
+    frame: (f64, f64, f64, f64),
+    screen_above: bool,
+    screen_right: bool,
+) -> Option<OverlayPointer> {
+    let (mx, my) = mouse;
+    let (fx, fy, fw, fh) = frame;
+    if fw <= 0.0 || fh <= 0.0 {
+        return None;
+    }
+    let in_x = mx >= fx && mx < fx + fw;
+    let in_y = my >= fy && my < fy + fh;
+    /*
+     * When the pointer is pushed against the outer top or right edge of the
+     * desktop (for instance right after clicking the tray icon in the menu
+     * bar), macOS can report mouse.y == fy + fh or mouse.x == fx + fw.
+     * Count those outer edges as inside unless another display sits there.
+     */
+    let at_top_edge = !screen_above && (my - (fy + fh)).abs() < 0.5;
+    let at_right_edge = !screen_right && (mx - (fx + fw)).abs() < 0.5;
+    let matches_x = in_x || at_right_edge;
+    let matches_y = in_y || at_top_edge;
+    if !(matches_x && matches_y) {
+        return None;
+    }
+    Some(OverlayPointer {
+        x: (mx - fx).clamp(0.0, fw),
+        y: (fy + fh - my).clamp(0.0, fh),
+    })
+}
+
+#[cfg(target_os = "macos")]
+mod mac_cursor {
+    use std::ffi::{c_char, c_void};
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
+    use std::sync::Once;
+
+    use objc2::ffi::{class_getInstanceMethod, method_getImplementation, method_setImplementation};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Bool, Imp, Sel};
+    use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker};
+    use objc2_app_kit::{NSImage, NSScreen};
+    use objc2_foundation::{NSData, NSNumber, NSPoint, NSRect, NSSize, NSString};
+
+    use super::{point_in_frame, OverlayCursor, OverlayPointer};
+
+    const CAMERA_CURSOR_PNG: &[u8] = include_bytes!("../../src/assets/camera-cursor-2x.png");
+    const SCROLL_CURSOR_PNG: &[u8] = include_bytes!("../../src/assets/scroll-cursor-2x.png");
+    const CURSOR_CROSSHAIR: u8 = 0;
+    const CURSOR_CAMERA: u8 = 1;
+    const CURSOR_SCROLL: u8 = 2;
+
+    static ACTIVE_CURSOR: AtomicU8 = AtomicU8::new(CURSOR_CROSSHAIR);
+    static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static CAMERA_CURSOR: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+    static SCROLL_CURSOR: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+    static ORIG_SET_IMP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static HOOK_ONCE: Once = Once::new();
+
+    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    pub fn set_kind(kind: OverlayCursor) {
+        let value = match kind {
+            OverlayCursor::Crosshair => CURSOR_CROSSHAIR,
+            OverlayCursor::Camera => CURSOR_CAMERA,
+            OverlayCursor::Scroll => CURSOR_SCROLL,
+        };
+        ACTIVE_CURSOR.store(value, Ordering::Relaxed);
+    }
+
+    /// Tell WindowServer whether Lockshot may hold the cursor while it is an
+    /// accessory app or while focus is transitioning from the app behind the
+    /// overlay. Without this, WindowServer resets the cursor to the background
+    /// app's arrow on mouse movement, causing rapid flicker.
+    pub unsafe fn set_background_cursor(enable: bool) {
+        type CgsDefaultConn = unsafe extern "C" fn() -> u32;
+        type CgsSetProp = unsafe extern "C" fn(u32, u32, *const c_void, *const c_void) -> i32;
+
+        let get_conn = dlsym(RTLD_DEFAULT, c"_CGSDefaultConnection".as_ptr());
+        let set_prop = dlsym(RTLD_DEFAULT, c"CGSSetConnectionProperty".as_ptr());
+        if get_conn.is_null() || set_prop.is_null() {
+            return;
+        }
+        let get_conn: CgsDefaultConn = std::mem::transmute(get_conn);
+        let set_prop: CgsSetProp = std::mem::transmute(set_prop);
+        let cid = get_conn();
+        if cid == 0 {
+            return;
+        }
+        let key = NSString::from_str("SetsCursorInBackground");
+        let value = NSNumber::new_bool(enable);
+        let _ = set_prop(
+            cid,
+            cid,
+            (&*key as *const NSString).cast(),
+            (&*value as *const NSNumber).cast(),
+        );
+    }
+
+    /// Build an image-backed 32x32pt NSCursor once and keep it for the
+    /// lifetime of the app.
+    unsafe fn image_cursor(
+        cache: &AtomicPtr<AnyObject>,
+        png: &[u8],
+        hotspot: (f64, f64),
+        fallback_sel: Sel,
+    ) -> *mut AnyObject {
+        let cached = cache.load(Ordering::Relaxed);
+        if !cached.is_null() {
+            return cached;
+        }
+        let data = NSData::with_bytes(png);
+        let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+            return msg_send![class!(NSCursor), performSelector: fallback_sel];
+        };
+        image.setSize(NSSize::new(32.0, 32.0));
+        let alloc: *mut AnyObject = msg_send![class!(NSCursor), alloc];
+        let cursor: *mut AnyObject = msg_send![
+            alloc,
+            initWithImage: &*image,
+            hotSpot: NSPoint::new(hotspot.0, hotspot.1)
+        ];
+        if cursor.is_null() {
+            return msg_send![class!(NSCursor), performSelector: fallback_sel];
+        }
+        cache.store(cursor, Ordering::Relaxed);
+        cursor
+    }
+
+    pub(super) unsafe fn camera_cursor() -> *mut AnyObject {
+        image_cursor(
+            &CAMERA_CURSOR,
+            CAMERA_CURSOR_PNG,
+            (16.0, 17.0),
+            sel!(pointingHandCursor),
+        )
+    }
+
+    pub(super) unsafe fn scroll_cursor() -> *mut AnyObject {
+        image_cursor(
+            &SCROLL_CURSOR,
+            SCROLL_CURSOR_PNG,
+            (16.0, 16.0),
+            sel!(crosshairCursor),
+        )
+    }
+
+    unsafe fn active_cursor_object() -> *mut AnyObject {
+        match ACTIVE_CURSOR.load(Ordering::Relaxed) {
+            CURSOR_CAMERA => camera_cursor(),
+            CURSOR_SCROLL => scroll_cursor(),
+            _ => msg_send![class!(NSCursor), crosshairCursor],
         }
     }
-);
 
-/**
- * Show the crosshair over a capture overlay as soon as it appears. The page
- * asks for it in CSS, but WebKit only applies that on a mouse move. When the
- * overlay becomes the key window (and Lockshot the active app), AppKit asks
- * the view under the pointer for its cursor with cursorUpdate:, and WebKit
- * does not answer, so AppKit put up the arrow. Under a still pointer it stayed
- * the arrow until the mouse moved (issue #44). A cursor-update tracking area
- * over the whole webview answers with the crosshair. Call once per overlay.
- */
-#[cfg(target_os = "macos")]
-pub fn crosshair_over(window: &tauri::WebviewWindow) {
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send, AnyThread};
-    use objc2_foundation::NSRect;
+    /*
+     * While a capture overlay is visible on screen, WebKit and AppKit cursor
+     * updates can call `-[NSCursor set]` or `-[NSCursor _reallySet]` with
+     * `arrowCursor` asynchronously on mouse movement, causing the pointer to
+     * flicker rapidly between the overlay cursor and the arrow. Redirecting
+     * `_reallySet` (which `set`, `push`, `pop`, `forceSet`, and internal AppKit
+     * cursor updates all route through) to the active overlay cursor only while
+     * `OVERLAY_ACTIVE` is true eliminates in-process cursor fighting without
+     * affecting the rest of the app.
+     */
+    unsafe extern "C" fn overlay_cursor_really_set(this: *mut AnyObject, cmd: Sel) {
+        let orig_ptr = ORIG_SET_IMP.load(Ordering::Acquire);
+        if orig_ptr.is_null() {
+            return;
+        }
+        let orig: unsafe extern "C" fn(*mut AnyObject, Sel) = std::mem::transmute(orig_ptr);
+        let target = if OVERLAY_ACTIVE.load(Ordering::Relaxed) {
+            let desired = active_cursor_object();
+            if !desired.is_null() {
+                desired
+            } else {
+                this
+            }
+        } else {
+            this
+        };
+        orig(target, cmd);
+    }
 
-    /// NSTrackingCursorUpdate | NSTrackingActiveAlways | NSTrackingInVisibleRect
-    const OPTIONS: usize = 0x04 | 0x80 | 0x200;
-    let _ = window.with_webview(|webview| unsafe {
-        let view = webview.inner() as *mut AnyObject;
+    fn ensure_cursor_hook() {
+        HOOK_ONCE.call_once(|| unsafe {
+            let cls = class!(NSCursor);
+            let mut method = class_getInstanceMethod(cls, sel!(_reallySet));
+            if method.is_null() {
+                method = class_getInstanceMethod(cls, sel!(set));
+            }
+            if method.is_null() {
+                return;
+            }
+            let Some(orig) = method_getImplementation(method) else {
+                return;
+            };
+            ORIG_SET_IMP.store(orig as *mut c_void, Ordering::Release);
+            let replacement: Imp = std::mem::transmute(
+                overlay_cursor_really_set as unsafe extern "C" fn(*mut AnyObject, Sel),
+            );
+            let _ = method_setImplementation(method, replacement);
+        });
+    }
+
+    pub unsafe fn begin_overlay() {
+        ensure_cursor_hook();
+        OVERLAY_ACTIVE.store(true, Ordering::SeqCst);
+        set_background_cursor(true);
+    }
+
+    pub fn clear_overlay_flag() -> bool {
+        OVERLAY_ACTIVE.swap(false, Ordering::SeqCst)
+    }
+
+    pub unsafe fn apply_cursor() {
+        let cursor = active_cursor_object();
+        if !cursor.is_null() {
+            let _: () = msg_send![cursor, set];
+        }
+    }
+
+    pub unsafe fn apply_cursor_if_needed() {
+        let desired = active_cursor_object();
+        if desired.is_null() {
+            return;
+        }
+        let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+        if current != desired {
+            let _: () = msg_send![desired, set];
+        }
+    }
+
+    pub unsafe fn reset_arrow() {
+        set_background_cursor(false);
+        let cursor: *mut AnyObject = msg_send![class!(NSCursor), arrowCursor];
+        if !cursor.is_null() {
+            let _: () = msg_send![cursor, set];
+        }
+    }
+
+    pub unsafe fn is_overlay_active(ns_window: *mut AnyObject) -> bool {
+        if ns_window.is_null() {
+            return false;
+        }
+        let visible: Bool = msg_send![ns_window, isVisible];
+        if !visible.as_bool() {
+            return false;
+        }
+        let alpha: f64 = msg_send![ns_window, alphaValue];
+        alpha > 0.01
+    }
+
+    unsafe fn adjacent_screens(frame: NSRect) -> (bool, bool) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return (false, false);
+        };
+        let top = frame.origin.y + frame.size.height;
+        let right = frame.origin.x + frame.size.width;
+        let mut above = false;
+        let mut to_right = false;
+        for screen in NSScreen::screens(mtm).iter() {
+            let s = screen.frame();
+            if s.origin.y >= top - 0.5
+                && s.origin.x < right
+                && s.origin.x + s.size.width > frame.origin.x
+            {
+                above = true;
+            }
+            if s.origin.x >= right - 0.5
+                && s.origin.y < top
+                && s.origin.y + s.size.height > frame.origin.y
+            {
+                to_right = true;
+            }
+        }
+        (above, to_right)
+    }
+
+    /// Pointer position inside `ns_window` (CSS pixels from its top-left), using
+    /// AppKit points on both sides so mixed-DPI multi-monitor setups match.
+    pub unsafe fn pointer_in_window(ns_window: *mut AnyObject) -> Option<OverlayPointer> {
+        if ns_window.is_null() {
+            return None;
+        }
+        let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let frame: NSRect = msg_send![ns_window, frame];
+        let (screen_above, screen_right) = adjacent_screens(frame);
+        point_in_frame(
+            (mouse.x, mouse.y),
+            (
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height,
+            ),
+            screen_above,
+            screen_right,
+        )
+    }
+
+    unsafe fn ensure_first_responder(ns_window: *mut AnyObject, view: *mut AnyObject) {
         if view.is_null() {
             return;
         }
-        /* A tracking area does not keep its owner, so this one lives for good. */
-        let owner: Retained<CrosshairOwner> = msg_send![CrosshairOwner::alloc(), init];
-        let owner = Retained::into_raw(owner) as *mut AnyObject;
-        let area: *mut AnyObject = msg_send![class!(NSTrackingArea), alloc];
-        let area: *mut AnyObject = msg_send![
-            area,
-            initWithRect: NSRect::ZERO,
-            options: OPTIONS,
-            owner: owner,
-            userInfo: std::ptr::null_mut::<AnyObject>()
-        ];
-        if area.is_null() {
+        let current: *mut AnyObject = msg_send![ns_window, firstResponder];
+        if current != view {
+            let _: Bool = msg_send![ns_window, makeFirstResponder: view];
+        }
+    }
+
+    /// Activate Lockshot, make this overlay key with its webview as first
+    /// responder, and apply the active overlay cursor.
+    pub unsafe fn focus_overlay(ns_window: *mut AnyObject, view: *mut AnyObject) {
+        if ns_window.is_null() {
             return;
         }
-        let _: () = msg_send![view, addTrackingArea: area];
-        let _: () = msg_send![area, release];
+        if !app_is_active() {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if !app.is_null() {
+                let _: () = msg_send![app, activateIgnoringOtherApps: true];
+            }
+        }
+        let is_key: Bool = msg_send![ns_window, isKeyWindow];
+        if !is_key.as_bool() {
+            let _: () = msg_send![
+                ns_window,
+                makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()
+            ];
+        }
+        ensure_first_responder(ns_window, view);
+        apply_cursor();
+    }
+
+    unsafe fn app_is_active() -> bool {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return false;
+        }
+        let active: Bool = msg_send![app, isActive];
+        active.as_bool()
+    }
+
+    struct CrosshairIvars {
+        window: *mut AnyObject,
+        view: *mut AnyObject,
+    }
+
+    /*
+     * Keeps the active overlay cursor over a capture overlay's webview from the
+     * moment it appears and across mouse moves, display switches and delayed
+     * app activation. `WKWebView` installs its own `WKMouseTrackingObserver`
+     * with `NSTrackingCursorUpdate` (without implementing `cursorUpdate:`) and
+     * deduplicates CSS cursors across reused hidden pages, so answering both
+     * `cursorUpdate:` and `mouseEntered:` / `mouseMoved:` here keeps the
+     * overlay cursor from snapping back to an arrow when the mouse moves.
+     */
+    define_class!(
+        #[unsafe(super(objc2::runtime::NSObject))]
+        #[name = "LockshotCrosshair"]
+        #[ivars = CrosshairIvars]
+        struct CrosshairOwner;
+
+        impl CrosshairOwner {
+            #[unsafe(method(cursorUpdate:))]
+            fn cursor_update(&self, _event: *mut AnyObject) {
+                unsafe {
+                    if is_overlay_active(self.ivars().window) {
+                        apply_cursor();
+                    }
+                }
+            }
+
+            #[unsafe(method(mouseEntered:))]
+            fn mouse_entered(&self, _event: *mut AnyObject) {
+                unsafe {
+                    let CrosshairIvars { window, view } = *self.ivars();
+                    if !is_overlay_active(window) {
+                        return;
+                    }
+                    let buttons: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+                    let is_key: Bool = msg_send![window, isKeyWindow];
+                    if buttons == 0 && (!app_is_active() || !is_key.as_bool()) {
+                        focus_overlay(window, view);
+                    } else {
+                        apply_cursor();
+                    }
+                }
+            }
+
+            #[unsafe(method(mouseMoved:))]
+            fn mouse_moved(&self, _event: *mut AnyObject) {
+                unsafe {
+                    let CrosshairIvars { window, view } = *self.ivars();
+                    if !is_overlay_active(window) {
+                        return;
+                    }
+                    let buttons: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+                    let is_key: Bool = msg_send![window, isKeyWindow];
+                    if buttons == 0 && !is_key.as_bool() {
+                        focus_overlay(window, view);
+                    } else {
+                        apply_cursor_if_needed();
+                    }
+                }
+            }
+
+            #[unsafe(method(mouseExited:))]
+            fn mouse_exited(&self, _event: *mut AnyObject) {}
+
+            #[unsafe(method(windowDidBecomeKey:))]
+            fn window_did_become_key(&self, _note: *mut AnyObject) {
+                unsafe {
+                    let CrosshairIvars { window, .. } = *self.ivars();
+                    if is_overlay_active(window) && pointer_in_window(window).is_some() {
+                        apply_cursor();
+                    }
+                }
+            }
+
+            #[unsafe(method(applicationDidBecomeActive:))]
+            fn application_did_become_active(&self, _note: *mut AnyObject) {
+                unsafe {
+                    let CrosshairIvars { window, view } = *self.ivars();
+                    if is_overlay_active(window) && pointer_in_window(window).is_some() {
+                        let is_key: Bool = msg_send![window, isKeyWindow];
+                        if !is_key.as_bool() {
+                            let _: () = msg_send![
+                                window,
+                                makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()
+                            ];
+                        }
+                        ensure_first_responder(window, view);
+                        apply_cursor();
+                    }
+                }
+            }
+        }
+    );
+
+    pub unsafe fn install(ns_window: *mut AnyObject, view: *mut AnyObject) {
+        if ns_window.is_null() || view.is_null() {
+            return;
+        }
+        /* Disable legacy WindowServer cursor rects so nothing on the overlay window reverts to arrow. */
+        let _: () = msg_send![ns_window, disableCursorRects];
+        let _: () = msg_send![ns_window, discardCursorRects];
+        /*
+         * AppKit does not support NSTrackingActiveAlways with
+         * NSTrackingCursorUpdate (NSTrackingArea.h), so split them into two
+         * valid tracking areas:
+         * 1. Cursor updates whenever Lockshot is active, on any display.
+         * 2. Enter/exit/move always, so moving the mouse over an overlay
+         *    enforces the overlay cursor and finishes activating if needed.
+         */
+        /// NSTrackingCursorUpdate | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+        const CURSOR_OPTIONS: usize = 0x04 | 0x40 | 0x200;
+        /// NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways
+        /// | NSTrackingInVisibleRect | NSTrackingEnabledDuringMouseDrag
+        const MOVE_OPTIONS: usize = 0x01 | 0x02 | 0x80 | 0x200 | 0x400;
+
+        /* Overlays live for the lifetime of the app; tracking areas do not retain their owner. */
+        let this = CrosshairOwner::alloc().set_ivars(CrosshairIvars {
+            window: ns_window,
+            view,
+        });
+        let owner: Retained<CrosshairOwner> = msg_send![super(this), init];
+        let owner = Retained::into_raw(owner) as *mut AnyObject;
+
+        for options in [CURSOR_OPTIONS, MOVE_OPTIONS] {
+            let area: *mut AnyObject = msg_send![class!(NSTrackingArea), alloc];
+            let area: *mut AnyObject = msg_send![
+                area,
+                initWithRect: NSRect::ZERO,
+                options: options,
+                owner: owner,
+                userInfo: std::ptr::null_mut::<AnyObject>()
+            ];
+            if !area.is_null() {
+                let _: () = msg_send![view, addTrackingArea: area];
+                let _: () = msg_send![area, release];
+            }
+        }
+
+        let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        if !center.is_null() {
+            let key_name = NSString::from_str("NSWindowDidBecomeKeyNotification");
+            let _: () = msg_send![
+                center,
+                addObserver: owner,
+                selector: sel!(windowDidBecomeKey:),
+                name: &*key_name,
+                object: ns_window
+            ];
+            let active_name = NSString::from_str("NSApplicationDidBecomeActiveNotification");
+            let _: () = msg_send![
+                center,
+                addObserver: owner,
+                selector: sel!(applicationDidBecomeActive:),
+                name: &*active_name,
+                object: std::ptr::null_mut::<AnyObject>()
+            ];
+        }
+    }
+}
+
+/**
+ * Show a capture overlay fully transparent before its new frame has rendered.
+ * A hidden webview is not repainted by macOS, so showing it straight away
+ * could flash the previous capture for a frame (issue #40). Ordering it front
+ * without making it key keeps another monitor's slower overlay from stealing
+ * focus from the display under the pointer.
+ */
+#[cfg(target_os = "macos")]
+pub async fn show_overlay_hidden(window: &tauri::WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let target = window.clone();
+    if window
+        .run_on_main_thread(move || {
+            if let Ok(ns_window) = target.ns_window() {
+                let ns_window = ns_window as *mut AnyObject;
+                if !ns_window.is_null() {
+                    unsafe {
+                        let _: () = msg_send![ns_window, setIgnoresMouseEvents: false];
+                        let _: () = msg_send![ns_window, setAlphaValue: 0.0_f64];
+                        let _: () = msg_send![ns_window, orderFrontRegardless];
+                    }
+                }
+            }
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = tauri::async_runtime::spawn_blocking(move || rx.recv()).await;
+    }
+}
+
+/**
+ * Make a capture overlay opaque once its new frame has rendered. If the
+ * pointer is over this overlay, activate Lockshot, focus this overlay and its
+ * webview, apply the active overlay cursor immediately, and return the pointer
+ * position in CSS pixels.
+ */
+#[cfg(target_os = "macos")]
+pub async fn reveal_overlay(window: &tauri::WebviewWindow) -> Option<OverlayPointer> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    if window
+        .with_webview(move |webview| {
+            let point = unsafe {
+                let view = webview.inner() as *mut AnyObject;
+                let ns_window = webview.ns_window() as *mut AnyObject;
+                if ns_window.is_null() {
+                    None
+                } else {
+                    let visible: Bool = msg_send![ns_window, isVisible];
+                    if !visible.as_bool() {
+                        None
+                    } else {
+                        let _: () = msg_send![ns_window, setIgnoresMouseEvents: false];
+                        let _: () = msg_send![ns_window, setAlphaValue: 1.0_f64];
+                        mac_cursor::begin_overlay();
+                        if let Some(point) = mac_cursor::pointer_in_window(ns_window) {
+                            mac_cursor::focus_overlay(ns_window, view);
+                            Some(point)
+                        } else {
+                            None
+                        }
+                    }
+                }
+            };
+            let _ = tx.send(point);
+        })
+        .is_ok()
+    {
+        tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    }
+}
+
+/// Choose which native cursor the capture overlays apply while active.
+#[cfg(target_os = "macos")]
+pub fn set_overlay_cursor(kind: OverlayCursor) {
+    mac_cursor::set_kind(kind);
+}
+
+/// Keep the active overlay cursor over a capture overlay from the moment it
+/// appears and as the mouse moves. Call once per overlay when it is created.
+#[cfg(target_os = "macos")]
+pub fn crosshair_over(window: &tauri::WebviewWindow) {
+    use objc2::runtime::AnyObject;
+
+    let _ = window.with_webview(|webview| unsafe {
+        let view = webview.inner() as *mut AnyObject;
+        let ns_window = webview.ns_window() as *mut AnyObject;
+        mac_cursor::install(ns_window, view);
     });
 }
+
+/// Release the overlay cursor lock and restore the default arrow cursor after
+/// hiding capture overlays so the capture cursor never lingers.
+#[cfg(target_os = "macos")]
+pub fn end_overlay_cursor(app: &tauri::AppHandle, restore: bool) {
+    let was_active = mac_cursor::clear_overlay_flag();
+    if restore || was_active {
+        let _ = app.run_on_main_thread(|| unsafe {
+            mac_cursor::reset_arrow();
+        });
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn show_overlay_hidden(window: &tauri::WebviewWindow) {
+    let _ = window.show();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn reveal_overlay(_window: &tauri::WebviewWindow) -> Option<OverlayPointer> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_overlay_cursor(_kind: OverlayCursor) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn crosshair_over(_window: &tauri::WebviewWindow) {}
 
 #[cfg(not(target_os = "macos"))]
-pub fn show_window_with_alpha(window: &tauri::WebviewWindow, _alpha: f64, show: bool) {
-    if show {
-        let _ = window.show();
-    }
-}
+pub fn end_overlay_cursor(_app: &tauri::AppHandle, _restore: bool) {}
 
 /**
  * Let the main window follow the user between Spaces: when it is shown it
@@ -845,5 +1395,64 @@ mod lock_check {
         assert_eq!(after_other, (400, 400));
         assert_eq!(after_own, (600, 500));
         assert_eq!(freed, (700, 450));
+    }
+}
+
+#[cfg(test)]
+mod overlay_pointer_tests {
+    use super::{point_in_frame, OverlayPointer};
+
+    #[test]
+    fn converts_bottom_left_appkit_point_to_top_left_css_pixels() {
+        let p = point_in_frame((200.0, 700.0), (0.0, 0.0, 1512.0, 982.0), false, false);
+        assert_eq!(p, Some(OverlayPointer { x: 200.0, y: 282.0 }));
+    }
+
+    #[test]
+    fn matches_secondary_displays_with_negative_or_offset_origins() {
+        let left = (-1920.0, 0.0, 1920.0, 1080.0);
+        let right = (0.0, 0.0, 1512.0, 982.0);
+        assert_eq!(
+            point_in_frame((-100.0, 100.0), left, false, true),
+            Some(OverlayPointer {
+                x: 1820.0,
+                y: 980.0
+            })
+        );
+        assert_eq!(point_in_frame((-100.0, 100.0), right, false, false), None);
+        /* Shared edge belongs only to the display whose origin starts there. */
+        assert_eq!(point_in_frame((0.0, 100.0), left, false, true), None);
+        assert_eq!(
+            point_in_frame((0.0, 100.0), right, false, false),
+            Some(OverlayPointer { x: 0.0, y: 882.0 })
+        );
+    }
+
+    #[test]
+    fn includes_outer_edges_unless_another_screen_sits_there() {
+        let frame = (0.0, 0.0, 1512.0, 982.0);
+        assert_eq!(
+            point_in_frame((1400.0, 982.0), frame, false, false),
+            Some(OverlayPointer { x: 1400.0, y: 0.0 })
+        );
+        assert_eq!(point_in_frame((1400.0, 982.0), frame, true, false), None);
+        assert_eq!(
+            point_in_frame((1512.0, 500.0), frame, false, false),
+            Some(OverlayPointer {
+                x: 1512.0,
+                y: 482.0
+            })
+        );
+        assert_eq!(point_in_frame((1512.0, 500.0), frame, false, true), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn builds_custom_overlay_cursors_from_embedded_pngs() {
+        let camera = unsafe { super::mac_cursor::camera_cursor() };
+        assert!(!camera.is_null());
+        let scroll = unsafe { super::mac_cursor::scroll_cursor() };
+        assert!(!scroll.is_null());
+        assert_ne!(camera, scroll);
     }
 }

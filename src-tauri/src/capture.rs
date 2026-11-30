@@ -444,6 +444,12 @@ fn start_overlays(app: &AppHandle, mode: OverlayMode) -> Result<(), String> {
         .collect();
     *app.state::<CaptureState>().session.lock().unwrap() = Some(session);
 
+    platform::set_overlay_cursor(match mode {
+        OverlayMode::Area => platform::OverlayCursor::Crosshair,
+        OverlayMode::Window => platform::OverlayCursor::Camera,
+        OverlayMode::Scroll => platform::OverlayCursor::Scroll,
+    });
+
     let displays: Vec<u32> = placements.iter().map(|(bounds, _)| bounds.id).collect();
     for ((bounds, focus), overlay) in placements.into_iter().zip(starts) {
         place_overlay(app, &bounds, focus)?;
@@ -461,11 +467,16 @@ fn start_overlays(app: &AppHandle, mode: OverlayMode) -> Result<(), String> {
 }
 
 fn close_overlays(app: &AppHandle) {
+    let mut hid_any = false;
     for (label, window) in app.webview_windows() {
         if label.starts_with(OVERLAY_PREFIX) {
+            if window.is_visible().unwrap_or(false) {
+                hid_any = true;
+            }
             let _ = window.hide();
         }
     }
+    platform::end_overlay_cursor(app, hid_any);
 }
 
 pub fn cancel_area(app: &AppHandle) {

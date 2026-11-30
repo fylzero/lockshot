@@ -245,14 +245,14 @@ pub fn overlay_refit(app: AppHandle, window: WebviewWindow) -> Result<(), String
 
 /// Show a capture overlay see-through, before its new frame has rendered.
 #[tauri::command]
-pub fn overlay_show(window: WebviewWindow) {
-    crate::platform::show_window_with_alpha(&window, 0.0, true);
+pub async fn overlay_show(window: WebviewWindow) {
+    crate::platform::show_overlay_hidden(&window).await;
 }
 
 /// Make a capture overlay opaque, once its new frame has rendered.
 #[tauri::command]
-pub fn overlay_reveal(window: WebviewWindow) {
-    crate::platform::show_window_with_alpha(&window, 1.0, false);
+pub async fn overlay_reveal(window: WebviewWindow) -> Option<platform::OverlayPointer> {
+    crate::platform::reveal_overlay(&window).await
 }
 
 #[tauri::command]

@@ -4,6 +4,7 @@ import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { fetchPixels } from "./pixels";
+import { isMac } from "./platform";
 import type { OverlayStart, WindowTarget } from "./types";
 
 /*
@@ -151,6 +152,8 @@ async function begin(next: OverlayStart) {
   pointer.value = null;
   finishing.value = false;
   mode.value = next.mode;
+  document.documentElement.classList.toggle("overlay-camera", next.mode === "window");
+  document.documentElement.classList.toggle("overlay-scroll", next.mode === "scroll");
   windows.value = next.windows;
   try {
     const pixels = await fetchPixels(`session/${next.session}/${next.index}`, next.width, next.height);
@@ -177,7 +180,8 @@ async function begin(next: OverlayStart) {
   await api.overlayShow();
   await nextFrames(2);
   if (session.value !== next.session) return;
-  await api.overlayReveal();
+  const revealed = await api.overlayReveal();
+  if (session.value !== next.session) return;
   if (import.meta.env.DEV) {
     /* Shows up in the tauri dev terminal, for checking speed and geometry. */
     const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
@@ -185,6 +189,17 @@ async function begin(next: OverlayStart) {
       `[overlay ${win.label}] shown ${Math.round(performance.now() - started)} ms after the event;`,
       `window ${size.width}x${size.height} at ${pos.x},${pos.y}, page ${window.innerWidth}x${window.innerHeight}`,
     );
+  }
+  /*
+   * On macOS, overlayReveal already focused the overlay under the pointer
+   * using AppKit points (immune to mixed-DPI scaling) and returns the pointer
+   * position in CSS pixels when inside.
+   */
+  if (isMac) {
+    if (revealed && highlightsWindows.value && !pointer.value) {
+      pointer.value = revealed;
+    }
+    return;
   }
   /* Only the display under the pointer takes keyboard focus, for Esc. */
   try {
@@ -320,7 +335,6 @@ onBeforeUnmount(() => {
           class="overlay-window"
           :style="{ left: `${hovered.x}px`, top: `${hovered.y}px`, width: `${hovered.w}px`, height: `${hovered.h}px` }"
         />
-        <div v-if="pointer" class="overlay-spot" :style="{ left: `${pointer.x}px`, top: `${pointer.y}px` }" />
         <div class="overlay-window-label" :style="hoveredLabelStyle">
           <strong>{{ hovered.target.label || "Window" }}</strong>
           <span>Click to scroll here · {{ hoveredSize }}</span>
