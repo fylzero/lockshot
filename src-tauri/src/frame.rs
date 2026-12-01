@@ -109,13 +109,14 @@ pub fn show(app: &AppHandle, area: Area, display: Area) {
         /* Hold the resting pointer, so no app under the border reacts to it. */
         let _ = window.set_ignore_cursor_events(false);
         /*
-         * Size first, then position: macOS keeps a window's bottom-left
-         * corner when it resizes, so resizing after placing it moves it.
+         * On macOS set the whole frame in global points directly via AppKit so
+         * the border stays aligned with `rest_spot` across mixed-DPI displays.
+         * Elsewhere, size first and then position.
          */
-        if cfg!(target_os = "macos") {
-            let _ = window.set_size(tauri::LogicalSize::new(strip.width, strip.height));
-            let _ = window.set_position(tauri::LogicalPosition::new(strip.x, strip.y));
-        } else {
+        #[cfg(target_os = "macos")]
+        crate::platform::place_frame_strip(&window, strip.x, strip.y, strip.width, strip.height);
+        #[cfg(not(target_os = "macos"))]
+        {
             let _ = window.set_size(tauri::PhysicalSize::new(strip.width, strip.height));
             let _ = window.set_position(tauri::PhysicalPosition::new(strip.x, strip.y));
         }

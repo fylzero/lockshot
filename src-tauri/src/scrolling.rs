@@ -63,13 +63,17 @@ const POINTER_SLACK: i32 = 24;
 /// After a scroll that changed nothing, wait this much longer and try once
 /// more: virtualized lists often load the next batch only after a pause.
 const STALL_WAIT: Duration = Duration::from_millis(1500);
-/// Aim to scroll this share of the scrolling pane, so pages overlap a little.
-const PAGE_SHARE: f64 = 0.7;
+/// Aim to scroll this share of the scrolling pane, so pages keep a healthy
+/// overlap even with sticky headers or minor scroll overshoot.
+const PAGE_SHARE: f64 = 0.65;
 /// Give a window brought to the front this long to get there.
 const RAISE_WAIT: Duration = Duration::from_millis(300);
 /// Leave the pointer on the scroll spot this long after a scroll before
-/// moving it away: Windows hands a wheel event to whatever window is under
-/// the pointer when it gets round to it, not when it was sent.
+/// moving it away: the OS routes a wheel event to whatever is under the
+/// pointer when it processes the event, not when it was posted.
+#[cfg(target_os = "macos")]
+const SCROLL_LANDS: Duration = Duration::from_millis(30);
+#[cfg(not(target_os = "macos"))]
 const SCROLL_LANDS: Duration = Duration::from_millis(60);
 /// Give a hover look (a row highlight, an action bar) at least this long to
 /// fade once the pointer has moved off the area, before capturing.
@@ -279,30 +283,37 @@ impl Pointer {
     /// Put the pointer at `point` and hold it there; on Linux, which does
     /// not hold it, just move it. Returns whether it is held.
     fn hold(&mut self, point: (i32, i32)) -> bool {
-        self.move_to(point);
+        self.move_to(point, true);
         self.locked = platform::lock_pointer(point.0, point.1);
         self.at = Some(point);
         self.locked
     }
 
     /**
-     * Move the held pointer to `point`, as a real move, so the app it
-     * leaves drops its hover look and the one it lands on routes the next
-     * scroll there, then hold it there. Windows will not move a pointer
-     * out of its hold, so the hold is let go for the move there; holding
-     * again also takes back a hold Windows let go of by itself
-     * (Ctrl+Alt+Del, an app switch). macOS keeps holding: its own moves
-     * get through.
+     * Move the held pointer to `point`, then keep it held there. On macOS,
+     * `platform::move_pointer` updates the event tap's held point before
+     * warping so hardware jitter never snaps it back, and only posts a
+     * zero-delta MouseMoved when `notify` is true (e.g. parking on the border
+     * to clear hover without triggering hover at the scroll spot). On Windows,
+     * ClipCursor must be released for the move and re-applied after.
      */
-    fn go(&mut self, point: (i32, i32)) {
-        if self.locked && cfg!(target_os = "windows") {
-            platform::unlock_pointer();
+    fn go(&mut self, point: (i32, i32), notify: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            platform::move_pointer(point.0, point.1, notify);
+            self.at = Some(point);
         }
-        self.move_to(point);
-        if self.locked && !STOP.load(Ordering::SeqCst) {
-            platform::lock_pointer(point.0, point.1);
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.locked && cfg!(target_os = "windows") {
+                platform::unlock_pointer();
+            }
+            self.move_to(point, notify);
+            if self.locked && !STOP.load(Ordering::SeqCst) {
+                platform::lock_pointer(point.0, point.1);
+            }
+            self.at = Some(point);
         }
-        self.at = Some(point);
     }
 
     /// Whether the pointer is now away from where Lockshot put it: the
@@ -318,11 +329,19 @@ impl Pointer {
         (x - px).abs() > POINTER_SLACK || (y - py).abs() > POINTER_SLACK
     }
 
-    fn move_to(&mut self, (x, y): (i32, i32)) {
+    fn move_to(&mut self, (x, y): (i32, i32), notify: bool) {
+        #[cfg(target_os = "macos")]
+        platform::move_pointer(x, y, notify);
         #[cfg(target_os = "windows")]
-        platform::set_cursor(x, y);
-        #[cfg(not(target_os = "windows"))]
-        let _ = self.enigo.move_mouse(x, y, enigo::Coordinate::Abs);
+        {
+            let _ = notify;
+            platform::set_cursor(x, y);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = notify;
+            let _ = self.enigo.move_mouse(x, y, enigo::Coordinate::Abs);
+        }
     }
 
     /// Scroll by `amount` units: positive moves the content up (towards the
@@ -350,10 +369,11 @@ impl Step {
     /// `scale`: image pixels per point of the area (2 on Retina).
     fn new(area_height: f64, scale: f64) -> Self {
         if cfg!(target_os = "macos") {
-            /* Pixel scrolling: start at a third of the area, safely under
-            a page. A point of scroll is usually a point of content. */
+            /* Pixel scrolling: start conservatively so even a smaller
+            scrolling pane inside a tall window keeps generous overlap on the
+            first probe scroll. */
             Step {
-                amount: (area_height * 0.3).max(40.0),
+                amount: (area_height * 0.25).clamp(40.0, 240.0),
                 min: 20.0,
                 max: 8000.0,
                 px_per_unit: Some(scale),
@@ -387,8 +407,8 @@ impl Step {
         }
         self.px_per_unit = Some(moved as f64 / self.units() as f64);
         let wanted = pane as f64 * PAGE_SHARE;
-        /* Change gently, in case a measurement was off. */
-        let factor = (wanted / moved as f64).clamp(0.25, 3.0);
+        /* Change gently, in case a measurement was off or near the end. */
+        let factor = (wanted / moved as f64).clamp(0.25, 2.0);
         self.amount = (self.amount * factor).clamp(self.min, self.max);
     }
 
@@ -506,12 +526,12 @@ fn run(app: &AppHandle, target: &Target) -> Result<Done, String> {
                 sleep_unless_stopped(RAISE_WAIT);
             }
         }
-        pointer.go(point);
+        pointer.go(point, false);
         pointer.scroll(step.units() * direction)?;
         let started = Instant::now();
         if let Some(rest) = rest {
             sleep_unless_stopped(SCROLL_LANDS);
-            pointer.go(rest);
+            pointer.go(rest, true);
         }
         let wait = if stalls > 0 {
             settle + STALL_WAIT
@@ -913,19 +933,21 @@ impl Writer {
     }
 }
 
-/// The area is compared in this many vertical strips.
-const STRIPS: u32 = 8;
+/// The area is compared in this many vertical strips so narrow sidebars and
+/// overlay scrollbars can be isolated without throwing away the content pane.
+const STRIPS: u32 = 16;
 
 /**
- * A captured page's rows, hashed separately in vertical strips. Comparing
- * whole rows would hide the movement: a sidebar beside the scrolling pane
- * stays put, so its half of every row never lines up with the moved half.
- * In strips, the ones over the pane line up and the rest are ignored.
+ * A captured page's rows, hashed separately in vertical strips alongside a
+ * grayscale buffer. Comparing whole rows hides movement whenever a sidebar,
+ * scrollbar or fixed chrome sits beside the scrolling pane; combining strip
+ * hashes with grayscale pixel matching also tolerates subpixel font smoothing,
+ * translucent backdrops and fading scrollbars.
  */
 struct Frame {
     strips: Vec<Vec<Row>>,
-    /// The page in grey, to check a measured move against the pixels
-    /// themselves: exact row hashes can be thrown by faint noise.
+    /// The page in grey, to locate and verify shifts directly on pixels even
+    /// when subtle noise breaks exact row hashes.
     grey: Vec<u8>,
     width: usize,
     height: usize,
@@ -952,6 +974,42 @@ impl Frame {
             height: image.height() as usize,
         }
     }
+}
+
+/// Horizontal pixel range of strip `i` within an image of `width` pixels.
+fn strip_range(width: usize, i: usize) -> Range<usize> {
+    let strips = STRIPS as usize;
+    let x0 = width * i / strips;
+    let x1 = (width * (i + 1) / strips).max(x0 + 1).min(width);
+    x0..x1
+}
+
+/// Mean absolute grey difference between `older[y_old]` and `newer[y_new]`
+/// across `columns`, striding by `stride` pixels.
+fn row_grey_diff(
+    older: &Frame,
+    newer: &Frame,
+    y_old: usize,
+    y_new: usize,
+    columns: Range<usize>,
+    stride: usize,
+) -> f64 {
+    let cols = columns.start..columns.end.min(older.width).min(newer.width);
+    if cols.is_empty() {
+        return 0.0;
+    }
+    let stride = stride.max(1);
+    let a = &newer.grey[y_new * newer.width..];
+    let b = &older.grey[y_old * older.width..];
+    let mut total = 0u64;
+    let mut count = 0u64;
+    let mut x = cols.start;
+    while x < cols.end {
+        total += a[x].abs_diff(b[x]) as u64;
+        count += 1;
+        x += stride;
+    }
+    total as f64 / count.max(1) as f64
 }
 
 /// How badly `after` matches `before` with the content moved up `moved`
@@ -987,6 +1045,12 @@ fn misfit(
 /// Identical captures can still differ faintly (smoothing, a fading
 /// scroll bar), which is enough to throw the exact row hashes.
 const STILL_NOISE: f64 = 1.0;
+/// Mean grey difference within a strip above which a row counts as changed.
+const STILL_ROW_THRESH: f64 = 2.0;
+/// Maximum strip grey error for a row to count as matching at a candidate shift.
+const MATCH_ROW_THRESH: f64 = 5.0;
+/// Strip grey error above which a row is clearly mismatched (fixed chrome or wrong offset).
+const BAD_ROW_THRESH: f64 = 11.0;
 
 /// A row of a strip: its hash, and whether it is one flat colour (blank
 /// rows match anywhere, so they are no use for finding the scroll).
@@ -1028,42 +1092,34 @@ enum Change {
 fn compare(before: &Frame, after: &Frame, up: bool, expected: Option<usize>) -> Change {
     /* Measured as content moving up from `older` to `newer`. */
     let (older, newer) = if up { (after, before) } else { (before, after) };
-    if let Some(shift) = find_shift(&older.strips, &newer.strips, expected) {
-        /*
-         * On a list of look-alike rows a page that did not move at all can
-         * still line up at some offset. Keep the move only if the pixels
-         * fit better moved than left where they were.
-         */
-        let strips = STRIPS as usize;
-        let columns =
-            newer.width * shift.strips.start / strips..newer.width * shift.strips.end / strips;
-        let rows = shift.top..shift.top + shift.pane - shift.moved;
-        let moved = misfit(older, newer, shift.moved, rows.clone(), columns.clone());
-        let still = misfit(older, newer, 0, rows, columns);
-        if moved < still {
-            return Change::Moved(shift);
-        }
-        debug_log(&format!(
-            "  shift {} px rejected: fits {moved:.2} moved, {still:.2} in place",
-            shift.moved
-        ));
+    if let Some(shift) = find_shift(older, newer, expected) {
+        return Change::Moved(shift);
     }
     if misfit(before, after, 0, 0..after.height, 0..after.width) < STILL_NOISE {
         return Change::Same;
     }
+    /*
+     * Check whether a substantial region genuinely changed in grayscale (not
+     * just 1-bit pixel noise or a blinking caret).
+     */
+    let height = before.height.min(after.height);
+    let width = before.width.min(after.width);
+    let strips = before.strips.len().min(after.strips.len());
     let (mut compared, mut differing) = (0usize, 0usize);
-    for (b, a) in before.strips.iter().zip(&after.strips) {
-        for (rb, ra) in b.iter().zip(a) {
-            if rb.flat && ra.flat {
+    for s in 0..strips {
+        let cols = strip_range(width, s);
+        let stride = if cols.len() > 32 { 2 } else { 1 };
+        for y in 0..height {
+            if before.strips[s][y].flat && after.strips[s][y].flat {
                 continue;
             }
             compared += 1;
-            if rb != ra {
+            if row_grey_diff(before, after, y, y, cols.clone(), stride) > STILL_ROW_THRESH {
                 differing += 1;
             }
         }
     }
-    if compared >= 8 && differing * 2 >= compared {
+    if compared >= 8 && differing * 4 >= compared {
         Change::Changed
     } else {
         Change::Same
@@ -1073,55 +1129,331 @@ fn compare(before: &Frame, after: &Frame, up: bool, expected: Option<usize>) -> 
 struct Shift {
     /// How far the content moved, in image pixels.
     moved: usize,
-    /// Roughly where the moving pane starts, in rows from the top.
+    /// Where the moving pane starts, in rows from the top.
     top: usize,
-    /// The strips that moved: the pane's columns, in eighths of the width.
+    /// The strips that moved: the pane's columns, in `STRIPS`ths of the width.
     strips: Range<usize>,
-    /// Roughly how tall the moving pane is, in image pixels.
+    /// Distance from `top` to the last verified row of the moving pane (`top + pane == bottom`).
     pane: usize,
 }
 
-/**
- * How far the content moved up from `before` to `after`: the offset d where
- * `after[y]` matches `before[y + d]` for the most rows with content.
- *
- * Each row votes for the offsets its hash appears at, and the votes of all
- * the strips that moved are added up. Content that repeats (the same text
- * on every line, a column of identical avatars) votes for many offsets, so
- * one strip alone can be fooled, but only the true offset gets votes from
- * every strip. Strips that mostly match where they were (a sidebar) are
- * left out.
- */
-fn find_shift(before: &[Vec<Row>], after: &[Vec<Row>], expected: Option<usize>) -> Option<Shift> {
-    use std::collections::HashMap;
+struct CandidateEval {
+    moved: usize,
+    ov_top: usize,
+    ov_bottom: usize,
+    agree_strips: Vec<usize>,
+    strong_rows: usize,
+    mean_shift_e: f64,
+    coverage: f64,
+}
 
-    let height = before.iter().chain(after).map(Vec::len).min().unwrap_or(0);
-    let moving: Vec<usize> = (0..before.len().min(after.len()))
-        .filter(|&i| {
-            let (b, a) = (&before[i], &after[i]);
-            let content = (0..height).filter(|&y| !a[y].flat).count();
-            let in_place = (0..height).filter(|&y| !a[y].flat && a[y] == b[y]).count();
-            content > 0 && in_place * 2 < content
+/// Compact 32-sample horizontal grayscale signature of a row across `xs`.
+const SIG_COLS: usize = 32;
+
+fn row_signature(frame: &Frame, y: usize, xs: &[usize; SIG_COLS]) -> [u8; SIG_COLS] {
+    let row = &frame.grey[y * frame.width..];
+    let mut sig = [0u8; SIG_COLS];
+    for (dst, &x) in sig.iter_mut().zip(xs) {
+        *dst = row[x];
+    }
+    sig
+}
+
+fn sig_diff(a: &[u8; SIG_COLS], b: &[u8; SIG_COLS]) -> u32 {
+    a.iter().zip(b).map(|(p, q)| p.abs_diff(*q) as u32).sum()
+}
+
+fn sig_contrast(sig: &[u8; SIG_COLS]) -> u8 {
+    let (mut lo, mut hi) = (255u8, 0u8);
+    for &v in sig {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    hi - lo
+}
+
+/// Evaluate one candidate vertical offset `d` on the grayscale pixels,
+/// isolating the strips that agree (dropping fading scrollbars/floating
+/// overlays) and extracting the contiguous scrolling overlap `[ov_top..=ov_bottom]`
+/// without ever bleeding into static headers or footers.
+fn evaluate_shift(
+    older: &Frame,
+    newer: &Frame,
+    moving: &[usize],
+    strip_still: &[Vec<f64>],
+    active_top: usize,
+    active_bottom: usize,
+    d: usize,
+) -> Option<CandidateEval> {
+    let height = older.height.min(newer.height);
+    let width = older.width.min(newer.width);
+    if d == 0 || d >= height {
+        return None;
+    }
+    let overlap_end = active_bottom.saturating_sub(d);
+    if overlap_end < active_top {
+        return None;
+    }
+
+    /*
+     * 1. Pick the moving strips that actually agree at offset `d`: a fading
+     * overlay scrollbar on the rightmost strip has high shift error and is
+     * cleanly dropped here, while requiring at least two-thirds of the moving
+     * strips to agree prevents a single scrollbar or repeating column from
+     * winning over the real content.
+     */
+    let mut agree_strips = Vec::with_capacity(moving.len());
+    for &s in moving {
+        let cols = strip_range(width, s);
+        let stride = if cols.len() > 32 { 2 } else { 1 };
+        let (mut s_shift, mut s_still, mut count) = (0.0, 0.0, 0usize);
+        let mut y = active_top;
+        while y <= overlap_end {
+            let st = strip_still[s][y];
+            if st > STILL_ROW_THRESH {
+                s_shift += row_grey_diff(older, newer, y + d, y, cols.clone(), stride);
+                s_still += st;
+                count += 1;
+            }
+            y += 2;
+        }
+        if count >= 4 {
+            let mean_sh = s_shift / count as f64;
+            let mean_st = s_still / count as f64;
+            if mean_sh < mean_st * 0.55 && mean_sh <= 10.0 {
+                agree_strips.push(s);
+            }
+        }
+    }
+    let min_agree = (moving.len() * 2).div_ceil(3).max(1);
+    if agree_strips.len() < min_agree {
+        return None;
+    }
+
+    /*
+     * 2. Per-row worst-strip error across the agreeing strips. Using the max
+     * across agreeing strips catches even a short line of text on one side of
+     * a wide pane while rejecting any row where fixed chrome or a wrong
+     * harmonic disagrees in even one strip.
+     */
+    let overlap_len = height - d;
+    let strip_cols: Vec<(usize, Range<usize>, usize)> = agree_strips
+        .iter()
+        .map(|&s| {
+            let cols = strip_range(width, s);
+            let stride = if cols.len() > 32 { 2 } else { 1 };
+            (s, cols, stride)
         })
         .collect();
 
+    let mut still_max = vec![0.0f64; height];
+    for y in 0..height {
+        let mut m = 0.0f64;
+        for &(s, _, _) in &strip_cols {
+            m = m.max(strip_still[s][y]);
+        }
+        still_max[y] = m;
+    }
+
+    let mut shift_max = vec![0.0f64; overlap_len];
+    let mut shift_mean = vec![0.0f64; overlap_len];
+    let mut still_mean = vec![0.0f64; overlap_len];
+    for y in 0..overlap_len {
+        let mut sh_max = 0.0f64;
+        let mut sh_sum = 0.0f64;
+        let mut st_sum = 0.0f64;
+        for &(s, ref cols, stride) in &strip_cols {
+            let sh = row_grey_diff(older, newer, y + d, y, cols.clone(), stride);
+            sh_max = sh_max.max(sh);
+            sh_sum += sh;
+            st_sum += strip_still[s][y];
+        }
+        let n = strip_cols.len() as f64;
+        shift_max[y] = sh_max;
+        shift_mean[y] = sh_sum / n;
+        still_mean[y] = st_sum / n;
+    }
+
+    let is_changed = |y: usize| still_max[y] > STILL_ROW_THRESH;
+    let is_good = |y: usize| shift_max[y] <= MATCH_ROW_THRESH;
+    let is_strong = |y: usize| is_good(y) && is_changed(y) && shift_max[y] < still_max[y] * 0.6;
+    let is_bad = |y: usize| shift_max[y] > BAD_ROW_THRESH;
+
+    /*
+     * 3. Find the contiguous non-BAD overlap band with the most STRONG rows,
+     * tolerating up to 2 BAD rows inside the band (e.g. a 1px caret/divider)
+     * so an isolated coincidental match in a fixed header or footer can never
+     * expand the pane across static chrome.
+     */
+    const MAX_GAP: usize = 2;
+    let (mut best_run, mut best_strong) = (None::<(usize, usize)>, 0usize);
+    let mut y = 0;
+    while y < overlap_len {
+        if is_bad(y) {
+            y += 1;
+            continue;
+        }
+        let run_start = y;
+        let mut run_end = y;
+        let mut strong = 0usize;
+        let mut gap = 0usize;
+        while y < overlap_len {
+            if is_bad(y) {
+                gap += 1;
+                if gap > MAX_GAP {
+                    break;
+                }
+            } else {
+                gap = 0;
+                run_end = y;
+                if is_strong(y) {
+                    strong += 1;
+                }
+            }
+            y += 1;
+        }
+        if strong > best_strong {
+            best_strong = strong;
+            best_run = Some((run_start, run_end));
+        }
+    }
+    let (run_start, run_end) = best_run?;
+
+    /*
+     * 4. Trim leading/trailing rows that stayed identical in place (fixed
+     * header/footer padding). At the bottom, also keep blank rows whose
+     * source row `y + d` changed in place (proving `y + d` is inside the
+     * scrolling pane, not a static footer).
+     */
+    let ov_top = (run_start..=run_end).find(|&y| is_changed(y))?;
+    let ov_bottom = (ov_top..=run_end)
+        .rev()
+        .find(|&y| is_changed(y) || still_max[y + d] > STILL_ROW_THRESH)?;
+
+    let mut strong_rows = 0usize;
+    let mut changed_rows = 0usize;
+    let mut good_changed = 0usize;
+    let mut sum_shift = 0.0f64;
+    let mut sum_still = 0.0f64;
+    for y in ov_top..=ov_bottom {
+        if is_changed(y) {
+            changed_rows += 1;
+            sum_shift += shift_mean[y];
+            sum_still += still_mean[y];
+            if is_good(y) {
+                good_changed += 1;
+                if is_strong(y) {
+                    strong_rows += 1;
+                }
+            }
+        }
+    }
+    let min_strong = if height < 64 { 4 } else { 8 };
+    if strong_rows < min_strong || changed_rows == 0 {
+        return None;
+    }
+    let mean_shift_e = sum_shift / changed_rows as f64;
+    let mean_still_e = sum_still / changed_rows as f64;
+    let coverage = good_changed as f64 / changed_rows as f64;
+    if mean_shift_e >= mean_still_e * 0.45 || mean_shift_e > 6.0 || coverage < 0.70 {
+        return None;
+    }
+    Some(CandidateEval {
+        moved: d,
+        ov_top,
+        ov_bottom,
+        agree_strips,
+        strong_rows,
+        mean_shift_e,
+        coverage,
+    })
+}
+
+/**
+ * How far the content moved up from `older` to `newer`: the offset `d` where
+ * `newer[y]` matches `older[y + d]` over the scrolling pane.
+ *
+ * Combines fast changed-row hash voting with a coarse-to-fine grayscale
+ * signature search so both pixel-exact renders and noisy/subpixel/scrollbar
+ * captures produce the right candidate offsets, then verifies candidates
+ * directly on the grayscale pixels to determine the exact shift and pane
+ * bounds without bleeding into fixed headers, footers or sidebars.
+ */
+fn find_shift(older: &Frame, newer: &Frame, expected: Option<usize>) -> Option<Shift> {
+    use std::collections::{BTreeSet, HashMap};
+
+    let height = older.height.min(newer.height);
+    let width = older.width.min(newer.width);
+    let num_strips = older.strips.len().min(newer.strips.len());
+    if height < 16 || width < 4 || num_strips == 0 {
+        return None;
+    }
+
+    /* 1. Per-strip in-place grayscale differences: pick strips that actually changed. */
+    let mut strip_still: Vec<Vec<f64>> = Vec::with_capacity(num_strips);
+    let mut changed_counts = Vec::with_capacity(num_strips);
+    for s in 0..num_strips {
+        let cols = strip_range(width, s);
+        let stride = if cols.len() > 32 { 2 } else { 1 };
+        let mut diffs = Vec::with_capacity(height);
+        let mut changed = 0usize;
+        for y in 0..height {
+            let d = row_grey_diff(older, newer, y, y, cols.clone(), stride);
+            if d > STILL_ROW_THRESH {
+                changed += 1;
+            }
+            diffs.push(d);
+        }
+        changed_counts.push(changed);
+        strip_still.push(diffs);
+    }
+    let max_changed = changed_counts.iter().copied().max().unwrap_or(0);
+    if max_changed < 8 {
+        return None;
+    }
+    let moving: Vec<usize> = (0..num_strips)
+        .filter(|&s| changed_counts[s] >= 8 && changed_counts[s] * 4 >= max_changed)
+        .collect();
+    if moving.is_empty() {
+        return None;
+    }
+
+    let row_changed: Vec<bool> = (0..height)
+        .map(|y| moving.iter().any(|&s| strip_still[s][y] > STILL_ROW_THRESH))
+        .collect();
+    let active_top = row_changed.iter().position(|&c| c)?;
+    let active_bottom = row_changed.iter().rposition(|&c| c)?;
+    let active_span = active_bottom.saturating_sub(active_top);
+    if active_span < 8 {
+        return None;
+    }
+    let max_d = active_span.saturating_sub(6).max(1);
+
+    let mut candidates: BTreeSet<usize> = BTreeSet::new();
+
+    /* 2A. Candidate source 1: exact row-hash voting on changed, non-flat rows only. */
     let mut votes = vec![0usize; height];
-    let mut positions: Vec<HashMap<u64, Vec<usize>>> = Vec::new();
-    for &i in &moving {
+    let mut positions: Vec<HashMap<u64, Vec<usize>>> = Vec::with_capacity(moving.len());
+    for &s in &moving {
         let mut at: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (y, r) in before[i].iter().enumerate().take(height) {
+        for (y, r) in older.strips[s]
+            .iter()
+            .enumerate()
+            .take(active_bottom + 1)
+            .skip(active_top)
+        {
             if !r.flat {
                 at.entry(r.hash).or_default().push(y);
             }
         }
-        /*
-         * A row that appears on every line votes for every multiple of the
-         * line height, the true offset among them, so it still helps. One
-         * that appears far more often (a scroll bar track) only adds noise.
-         */
         at.retain(|_, list| list.len() <= 64);
-        for (y, r) in after[i].iter().enumerate().take(height) {
-            if r.flat {
+        for (y, r) in newer.strips[s]
+            .iter()
+            .enumerate()
+            .take(active_bottom + 1)
+            .skip(active_top)
+        {
+            if r.flat || *r == older.strips[s][y] {
                 continue;
             }
             for &from in at.get(&r.hash).map(Vec::as_slice).unwrap_or(&[]) {
@@ -1132,64 +1464,200 @@ fn find_shift(before: &[Vec<Row>], after: &[Vec<Row>], expected: Option<usize>) 
         }
         positions.push(at);
     }
-    /*
-     * Rows with content that could take part at each offset: those in the
-     * part of `after` that still overlaps `before`. counted[k] covers the
-     * first k rows.
-     */
     let mut counted = vec![0usize; height + 1];
     for y in 0..height {
-        counted[y + 1] = counted[y]
-            + moving
+        let add = if y >= active_top && y <= active_bottom {
+            moving
                 .iter()
                 .zip(&positions)
-                .filter(|(&i, at)| !after[i][y].flat && at.contains_key(&after[i][y].hash))
-                .count();
+                .filter(|(&s, at)| {
+                    let r = newer.strips[s][y];
+                    !r.flat && r != older.strips[s][y] && at.contains_key(&r.hash)
+                })
+                .count()
+        } else {
+            0
+        };
+        counted[y + 1] = counted[y] + add;
     }
-    /*
-     * Score each offset by the share of those rows that agree, not by the
-     * raw count: on repeating content a small offset overlaps more rows and
-     * collects more votes without being right. The true offset has nearly
-     * every row agree. Among offsets that do about as well, take the one
-     * nearest what this step should have moved.
-     */
-    let score = |d: usize| votes[d] as f64 / counted[height - d].max(1) as f64;
-    let plausible = |d: &usize| votes[*d] >= 12;
-    let best = (1..height).filter(plausible).map(score).fold(0.0, f64::max);
-    if best < 0.5 {
+    let mut by_votes: Vec<(usize, usize)> = (1..=max_d)
+        .filter(|&d| votes[d] >= 4)
+        .map(|d| (d, votes[d]))
+        .collect();
+    by_votes.sort_by_key(|&(_, v)| std::cmp::Reverse(v));
+    for &(d, _) in by_votes.iter().take(10) {
+        candidates.insert(d);
+    }
+    let mut by_ratio: Vec<(usize, f64)> = (1..=max_d)
+        .filter(|&d| votes[d] >= 6)
+        .map(|d| {
+            let denom =
+                counted[(active_bottom + 1).saturating_sub(d)].saturating_sub(counted[active_top]);
+            (d, votes[d] as f64 / denom.max(1) as f64)
+        })
+        .collect();
+    by_ratio.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for &(d, _) in by_ratio.iter().take(10) {
+        candidates.insert(d);
+    }
+
+    /* 2B. Candidate source 2: coarse-to-fine grayscale signature search. */
+    let moving_xs: Vec<usize> = moving.iter().flat_map(|&s| strip_range(width, s)).collect();
+    if !moving_xs.is_empty() {
+        let mut xs = [0usize; SIG_COLS];
+        for (i, dst) in xs.iter_mut().enumerate() {
+            *dst = moving_xs[i * moving_xs.len() / SIG_COLS];
+        }
+        let older_sig: Vec<[u8; SIG_COLS]> = (active_top..=active_bottom)
+            .map(|y| row_signature(older, y, &xs))
+            .collect();
+        let newer_sig: Vec<[u8; SIG_COLS]> = (active_top..=active_bottom)
+            .map(|y| row_signature(newer, y, &xs))
+            .collect();
+        let mut probes: Vec<usize> = (active_top..=active_bottom)
+            .filter(|&y| row_changed[y] && sig_contrast(&newer_sig[y - active_top]) >= 4)
+            .collect();
+        if probes.len() > 80 {
+            let step = probes.len() as f64 / 80.0;
+            probes = (0..80)
+                .map(|i| probes[(i as f64 * step) as usize])
+                .collect();
+        }
+        /*
+         * Build 4-row vertically smoothed signatures for the coarse scan so
+         * sharp 1px text edges widen into a 5–7px basin that stepping by 3
+         * can never hop over, then refine each coarse peak on the raw 1px
+         * signatures.
+         */
+        let smooth = |sigs: &[[u8; SIG_COLS]]| -> Vec<[u8; SIG_COLS]> {
+            if sigs.len() < 4 {
+                return sigs.to_vec();
+            }
+            (0..sigs.len())
+                .map(|i| {
+                    let end = (i + 4).min(sigs.len());
+                    let n = (end - i) as u32;
+                    let mut out = [0u8; SIG_COLS];
+                    for c in 0..SIG_COLS {
+                        let sum: u32 = (i..end).map(|r| sigs[r][c] as u32).sum();
+                        out[c] = (sum / n) as u8;
+                    }
+                    out
+                })
+                .collect()
+        };
+        let older_smooth = smooth(&older_sig);
+        let newer_smooth = smooth(&newer_sig);
+        let sig_score = |d: usize, old: &[[u8; SIG_COLS]], new: &[[u8; SIG_COLS]]| -> Option<f64> {
+            let (mut err, mut still, mut count) = (0u64, 0u64, 0u64);
+            for &y in &probes {
+                if y + d > active_bottom {
+                    break;
+                }
+                let idx = y - active_top;
+                err += sig_diff(&new[idx], &old[idx + d]) as u64;
+                still += sig_diff(&new[idx], &old[idx]) as u64;
+                count += 1;
+            }
+            if count < 4 {
+                return None;
+            }
+            let mean_err = err as f64 / (count * SIG_COLS as u64) as f64;
+            let mean_still = still as f64 / (count * SIG_COLS as u64) as f64;
+            if mean_err < mean_still * 0.85 {
+                Some(mean_err)
+            } else {
+                None
+            }
+        };
+
+        let mut coarse: Vec<(usize, f64)> = (1..=max_d)
+            .step_by(3)
+            .filter_map(|d| sig_score(d, &older_smooth, &newer_smooth).map(|e| (d, e)))
+            .collect();
+        coarse.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut seeds: Vec<usize> = coarse.iter().take(16).map(|&(d, _)| d).collect();
+        if let Some(e) = expected.filter(|&e| e >= 1 && e <= max_d) {
+            seeds.push(e);
+        }
+        for seed in seeds {
+            let lo = seed.saturating_sub(3).max(1);
+            let hi = (seed + 3).min(max_d);
+            if let Some((best_d, _)) = (lo..=hi)
+                .filter_map(|d| sig_score(d, &older_sig, &newer_sig).map(|e| (d, e)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                candidates.insert(best_d);
+            }
+        }
+    }
+
+    if let Some(e) = expected.filter(|&e| e >= 1 && e <= max_d) {
+        candidates.insert(e);
+    }
+
+    /* 3. Verify every candidate on the full grayscale pixels. */
+    let evals: Vec<CandidateEval> = candidates
+        .into_iter()
+        .filter_map(|d| {
+            evaluate_shift(
+                older,
+                newer,
+                &moving,
+                &strip_still,
+                active_top,
+                active_bottom,
+                d,
+            )
+        })
+        .collect();
+    if evals.is_empty() {
         return None;
     }
-    let near_best = (1..height)
-        .filter(plausible)
-        .filter(|&d| score(d) >= best * 0.9);
-    let moved = match expected {
-        Some(e) => near_best.min_by_key(|&d| d.abs_diff(e))?,
-        None => near_best.max_by_key(|&d| votes[d])?,
+
+    let best_strips = evals
+        .iter()
+        .map(|e| e.agree_strips.len())
+        .max()
+        .unwrap_or(0);
+    let top_strips: Vec<&CandidateEval> = evals
+        .iter()
+        .filter(|e| e.agree_strips.len() == best_strips)
+        .collect();
+    let best_err = top_strips
+        .iter()
+        .map(|e| e.mean_shift_e)
+        .fold(f64::MAX, f64::min);
+    let best_cov = top_strips.iter().map(|e| e.coverage).fold(0.0, f64::max);
+    let err_cap = (best_err * 1.35 + 0.5).min(6.0);
+    let cov_floor = best_cov * 0.92;
+    let near_best: Vec<&CandidateEval> = top_strips
+        .into_iter()
+        .filter(|e| e.mean_shift_e <= err_cap && e.coverage >= cov_floor)
+        .collect();
+
+    let winner = match expected {
+        Some(exp) => near_best
+            .into_iter()
+            .min_by_key(|e| e.moved.abs_diff(exp))?,
+        None => near_best.into_iter().max_by_key(|e| e.strong_rows)?,
     };
+
     debug_log(&format!(
-        "  shift {moved} px (expected {expected:?}), {:.0}% of rows agree, {} strips moving",
-        score(moved) * 100.0,
-        moving.len()
+        "  shift {} px (expected {expected:?}), err {:.2}, {:.0}% coverage, pane {}..={}, {} strips",
+        winner.moved,
+        winner.mean_shift_e,
+        winner.coverage * 100.0,
+        winner.ov_top,
+        winner.ov_bottom + winner.moved,
+        winner.agree_strips.len(),
     ));
-    /* The pane spans the rows that moved, plus the distance they moved. */
-    let matched = (0..height - moved).filter(|&y| {
-        moving
-            .iter()
-            .any(|&i| !after[i][y].flat && after[i][y] == before[i][y + moved])
-    });
-    let (mut top, mut bottom) = (usize::MAX, 0);
-    for y in matched {
-        top = top.min(y);
-        bottom = bottom.max(y);
-    }
-    if top > bottom {
-        return None;
-    }
+
     Some(Shift {
-        moved,
-        top,
-        strips: moving[0]..moving[moving.len() - 1] + 1,
-        pane: bottom - top + moved,
+        moved: winner.moved,
+        top: winner.ov_top,
+        strips: winner.agree_strips[0]..winner.agree_strips[winner.agree_strips.len() - 1] + 1,
+        pane: winner.ov_bottom - winner.ov_top + winner.moved,
     })
 }
 
@@ -1377,14 +1845,173 @@ mod tests {
             max: 10_000.0,
             px_per_unit: None,
         };
-        /* 100 units moved 250 px in a 1000 px pane: aim for 700 px. */
-        step.adjust(250, 1000);
-        assert_eq!(step.units(), 280);
-        /* A far bigger jump is taken in steps of at most 3×. */
+        /* 100 units moved 400 px in a 1000 px pane: aim for 650 px. */
+        step.adjust(400, 1000);
+        assert_eq!(step.units(), 163);
+        /* A far bigger jump is taken in steps of at most 2×. */
         step.adjust(10, 1000);
-        assert_eq!(step.units(), 840);
+        assert_eq!(step.units(), 325);
         step.shrink();
-        assert_eq!(step.units(), 420);
+        assert_eq!(step.units(), 163);
+    }
+
+    /// A realistic browser/chat window: tall fixed header (200px), static left
+    /// sidebar (120px), fixed bottom composer (120px), scrolling pane (560px)
+    /// with sparse lines and optional fading overlay scrollbar + subpixel noise.
+    fn browser_window(offset: u32, scrollbar_y: Option<u32>, subpixel_jitter: i16) -> RgbaImage {
+        const W: u32 = 960;
+        const H: u32 = 1000;
+        const HEADER: u32 = 200;
+        const FOOTER_START: u32 = 880;
+        const SIDEBAR: u32 = 120;
+        RgbaImage::from_fn(W, H, |x, y| {
+            /* Fixed header: tabs + address bar + sticky navbar (non-flat). */
+            if y < HEADER {
+                let v = ((x * 7 + y * 13) % 210 + 20) as u8;
+                return image::Rgba([v, v.wrapping_add(15), 220, 255]);
+            }
+            /* Fixed footer: composer / status bar (non-flat). */
+            if y >= FOOTER_START {
+                let v = ((x * 11 + y * 5) % 190 + 30) as u8;
+                return image::Rgba([200, v, v.wrapping_add(10), 255]);
+            }
+            /* Static left sidebar. */
+            if x < SIDEBAR {
+                let v = ((y * 17 + x * 3) % 180 + 30) as u8;
+                return image::Rgba([45, v, 80, 255]);
+            }
+            /* Fading macOS overlay scrollbar along the far right edge. */
+            if let Some(sb_y) = scrollbar_y {
+                if (W - 14..W - 4).contains(&x) && (sb_y..sb_y + 160).contains(&y) {
+                    return image::Rgba([140, 140, 145, 255]);
+                }
+            }
+            /* Scrolling content with generous line spacing (sparse rows). */
+            let doc_y = (y - HEADER) + offset;
+            let block = doc_y / 28;
+            let in_line = doc_y % 28;
+            if in_line >= 14 || x > 760 {
+                image::Rgba([255, 255, 255, 255])
+            } else {
+                let base = ((block * 53 + in_line * 19 + x * ((block % 7) + 1)) % 220 + 15) as i16;
+                let jitter = if (x + y) % 2 == 0 {
+                    subpixel_jitter
+                } else {
+                    -subpixel_jitter
+                };
+                let r = (base + jitter).clamp(0, 255) as u8;
+                let g = ((base * 3 % 230) + jitter).clamp(0, 255) as u8;
+                let b = (240 - base + jitter).clamp(0, 255) as u8;
+                image::Rgba([r, g, b, 255])
+            }
+        })
+    }
+
+    #[test]
+    fn finds_shift_with_tall_fixed_chrome_and_70_percent_scroll() {
+        /* 560px scrolling pane scrolled by 392px (70%): only 168px overlap while
+        the fixed header alone is 200px of dense non-flat pixels. */
+        let a = Frame::new(&browser_window(0, None, 0));
+        let b = Frame::new(&browser_window(392, None, 0));
+        match compare(&a, &b, false, Some(390)) {
+            Change::Moved(shift) => {
+                assert_eq!(shift.moved, 392);
+                assert!(
+                    shift.top >= 200,
+                    "bled into fixed header: top={}",
+                    shift.top
+                );
+                let bottom = shift.top + shift.pane;
+                assert!(bottom < 880, "bled into fixed footer: bottom={bottom}");
+            }
+            _ => panic!("expected a move with tall fixed chrome"),
+        }
+    }
+
+    #[test]
+    fn finds_shift_with_subpixel_noise_and_fading_scrollbar() {
+        /* Every text pixel differs by +/-2 (breaking all exact row hashes) and
+        an overlay scrollbar shifts along the right edge. */
+        let a = Frame::new(&browser_window(0, Some(220), 0));
+        let b = Frame::new(&browser_window(340, Some(480), 2));
+        match compare(&a, &b, false, Some(350)) {
+            Change::Moved(shift) => {
+                assert_eq!(shift.moved, 340);
+                assert!(shift.top >= 200, "top={}", shift.top);
+                assert!(
+                    shift.top + shift.pane < 880,
+                    "bottom={}",
+                    shift.top + shift.pane
+                );
+            }
+            _ => panic!("expected a move despite subpixel noise and overlay scrollbar"),
+        }
+    }
+
+    #[test]
+    fn stitches_realistic_browser_window_end_to_end() {
+        let dir =
+            std::env::temp_dir().join(format!("lockshot-browser-stitch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let offsets = [0u32, 340, 710, 1080, 1215];
+        for up in [false, true] {
+            let ordered: Vec<u32> = if up {
+                offsets.iter().rev().copied().collect()
+            } else {
+                offsets.to_vec()
+            };
+            let pages: Vec<RgbaImage> = ordered
+                .iter()
+                .enumerate()
+                .map(|(i, &o)| {
+                    browser_window(o, Some(210 + i as u32 * 90), if i % 2 == 0 { 0 } else { 1 })
+                })
+                .collect();
+            let sub = dir.join(if up { "up" } else { "down" });
+            std::fs::create_dir_all(&sub).unwrap();
+            let mut stitcher = Stitcher::new(sub, "png", 90, up, true, None);
+            for pair in pages.windows(2) {
+                let (last, next) = (&pair[0], &pair[1]);
+                let Change::Moved(shift) = compare(&Frame::new(last), &Frame::new(next), up, None)
+                else {
+                    panic!("expected every scroll step to match (up={up})");
+                };
+                stitcher
+                    .add(
+                        last,
+                        next,
+                        Some(Pane {
+                            moved: shift.moved,
+                            top: shift.top,
+                            bottom: shift.top + shift.pane,
+                        }),
+                    )
+                    .unwrap();
+            }
+            let (files, _) = stitcher
+                .finish(pages.last().unwrap(), &mut |_, _| {}, &|| false)
+                .unwrap();
+            let stitched = image::open(&files[0]).unwrap().to_rgba8();
+            let expected_height = 1000 + *offsets.last().unwrap();
+            assert_eq!(stitched.height(), expected_height, "up={up}");
+            /* Verify the stitched content matches the true document within +/-1 subpixel jitter. */
+            let expected_content = browser_window(0, None, 0);
+            for y in 0..200 {
+                assert_eq!(
+                    stitched.get_pixel(300, y),
+                    expected_content.get_pixel(300, y),
+                    "header mismatch at y={y} (up={up})"
+                );
+            }
+            for y in 0..120 {
+                assert_eq!(
+                    stitched.get_pixel(300, expected_height - 120 + y),
+                    expected_content.get_pixel(300, 880 + y),
+                    "footer mismatch at y={y} (up={up})"
+                );
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Run with --ignored, and LOCKSHOT_PAGE_A and LOCKSHOT_PAGE_B set to two

@@ -7,6 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.6.4",
+    date: "November 30, 2026",
+    notes: [
+      "Scrolling Capture stitches long images cleanly across windows with tall toolbars, fixed headers or footers, fading macOS scrollbars, and subtle font smoothing instead of duplicating overlapping pages or slicing fixed headers into the middle.",
+      "On macOS, Scrolling Capture keeps the pointer pinned on the capture border instead of jumping or drifting away between scrolls, whether or not you touch the mouse.",
+    ],
+  },
+  {
     version: "1.6.3",
     date: "November 30, 2026",
     notes: [

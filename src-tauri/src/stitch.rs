@@ -120,14 +120,17 @@ impl Stitcher {
         match pane {
             Some(p) => {
                 self.pane = Some((p.top, p.bottom));
-                /* What followed the edge is now `moved` rows higher. */
-                let start = (edge + 1).saturating_sub(p.moved);
+                /* What followed the edge is now `moved` rows higher. Clamp to
+                the scrolling pane's top so fixed chrome is never stitched into
+                the middle of the long image if a step overshoots or the
+                previous seam stopped early on whitespace. */
+                let start = (edge + 1).saturating_sub(p.moved).max(p.top);
                 let end = p.bottom + 1;
                 if end > start {
                     self.push(next, start, end)?;
                     self.edge = Some(end - 1);
                 } else {
-                    self.edge = Some(edge - p.moved);
+                    self.edge = Some(edge.saturating_sub(p.moved));
                 }
             }
             None => {
@@ -401,6 +404,45 @@ mod tests {
         let (files, _) = s.finish(&page, &mut |_, _| {}, &|| false).unwrap();
         assert_eq!(files[0].file_name().unwrap(), "Long image.png");
         assert_eq!(rows_of(&files[0]).len(), 10);
+        std::fs::remove_dir_all(out).unwrap();
+    }
+
+    #[test]
+    fn never_stitches_fixed_header_into_middle_on_overshoot() {
+        let out = dir("clamp-header");
+        let mut s = Stitcher::new(out.clone(), "png", 90, false, true, None);
+        /* Header at row 0, pane 1..=8, footer at row 9. Page 1 stops early at
+        row 5 (e.g. whitespace at bottom), then Page 2 scrolls by 7 rows so
+        (edge + 1) - moved would otherwise land on row 0 (the fixed header). */
+        let pages = [window(0, 10), window(3, 10), window(10, 10)];
+        s.add(
+            &pages[0],
+            &pages[1],
+            Some(Pane {
+                moved: 3,
+                top: 1,
+                bottom: 5,
+            }),
+        )
+        .unwrap();
+        s.add(
+            &pages[1],
+            &pages[2],
+            Some(Pane {
+                moved: 7,
+                top: 1,
+                bottom: 8,
+            }),
+        )
+        .unwrap();
+        let (files, _) = s.finish(&pages[2], &mut |_, _| {}, &|| false).unwrap();
+        let rows = rows_of(&files[0]);
+        /* Header (-1) must appear exactly once, at the very top. */
+        assert_eq!(rows.iter().filter(|&&r| r == -1).count(), 1, "{rows:?}");
+        assert_eq!(rows[0], -1);
+        /* Footer (-2) must appear exactly once, at the very bottom. */
+        assert_eq!(rows.iter().filter(|&&r| r == -2).count(), 1, "{rows:?}");
+        assert_eq!(*rows.last().unwrap(), -2);
         std::fs::remove_dir_all(out).unwrap();
     }
 }

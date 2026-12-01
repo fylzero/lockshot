@@ -67,6 +67,16 @@ mod mac {
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         pub fn CGEventCreate(source: *const c_void) -> *mut c_void;
+        pub fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
+        pub fn CGEventSourceSetLocalEventsSuppressionInterval(source: *const c_void, seconds: f64);
+        pub fn CGEventCreateMouseEvent(
+            source: *const c_void,
+            mouse_type: u32,
+            position: CGPoint,
+            button: u32,
+        ) -> *mut c_void;
+        pub fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        pub fn CGEventPost(tap: u32, event: *mut c_void);
         pub fn CGEventGetLocation(event: *mut c_void) -> CGPoint;
         pub fn CGWarpMouseCursorPosition(point: CGPoint) -> i32;
         pub fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
@@ -123,13 +133,14 @@ mod mouse_block {
         fn CFRunLoopStop(run_loop: Ref);
     }
 
-    /// kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault.
+    /// kCGHIDEventTap, kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault.
     const HID_TAP: u32 = 0;
+    const SESSION_TAP: u32 = 1;
     const HEAD: u32 = 0;
     const FILTER: u32 = 0;
-    /// kCGEventSourceUserData: enigo marks every event it posts with
-    /// enigo::EVENT_MARKER here, which is how Lockshot's own get through.
-    const USER_DATA: u32 = 42;
+    /// kCGEventSourceUserData: enigo and move_pointer mark every event they
+    /// post with enigo::EVENT_MARKER here, so Lockshot's own get through.
+    pub const USER_DATA: u32 = 42;
     /// The mouse's buttons, moves, drags and scroll wheel.
     const BUTTONS: [u32; 6] = [1, 2, 3, 4, 25, 26];
     const MOVES: [u32; 4] = [5, 6, 7, 27];
@@ -182,10 +193,17 @@ mod mouse_block {
         event
     }
 
+    /// Update the held position immediately, before warping/moving the cursor,
+    /// so any hardware mouse event that arrives mid-move snaps to the new spot
+    /// instead of fighting back to the previous one.
+    pub fn set_point(x: i32, y: i32) {
+        POINT.store(pack(x, y), Ordering::SeqCst);
+    }
+
     /// Hold the pointer at `(x, y)`, starting the tap if it is not running.
     /// Returns whether the tap is running.
     pub fn start(x: i32, y: i32) -> bool {
-        POINT.store(pack(x, y), Ordering::SeqCst);
+        set_point(x, y);
         let _guard = GUARD.lock().unwrap();
         if ON.load(Ordering::SeqCst) {
             return true;
@@ -195,8 +213,25 @@ mod mouse_block {
             .chain(&MOVES)
             .chain(&[SCROLL])
             .fold(0u64, |mask, kind| mask | (1 << kind));
-        let tap =
+        /*
+         * Prefer kCGHIDEventTap, and fall back to kCGSessionEventTap if HID
+         * requires Input Monitoring on newer macOS releases while Accessibility
+         * is already granted.
+         */
+        let mut tap =
             unsafe { CGEventTapCreate(HID_TAP, HEAD, FILTER, mask, filter, std::ptr::null_mut()) };
+        if tap.is_null() {
+            tap = unsafe {
+                CGEventTapCreate(
+                    SESSION_TAP,
+                    HEAD,
+                    FILTER,
+                    mask,
+                    filter,
+                    std::ptr::null_mut(),
+                )
+            };
+        }
         if tap.is_null() {
             return false;
         }
@@ -309,6 +344,47 @@ pub fn set_cursor(x: i32, y: i32) {
     }
 }
 
+/// macOS: move the pointer deterministically to `(x, y)` in global points.
+/// Updates the event tap's held point first so incoming hardware jitter never
+/// snaps the pointer back, warps synchronously (avoiding enigo's inverted-delta
+/// HID MouseMoved), and optionally posts a zero-delta MouseMoved so the app
+/// updates hover state cleanly (for example when parking on the border).
+#[cfg(target_os = "macos")]
+pub fn move_pointer(x: i32, y: i32, notify: bool) {
+    /// kCGEventSourceStatePrivate, kCGEventMouseMoved, kCGHIDEventTap.
+    const SOURCE_PRIVATE: i32 = -1;
+    const MOUSE_MOVED: u32 = 5;
+    const HID_TAP: u32 = 0;
+
+    mouse_block::set_point(x, y);
+    let pt = mac::CGPoint {
+        x: x as f64,
+        y: y as f64,
+    };
+    unsafe {
+        mac::CGWarpMouseCursorPosition(pt);
+        if notify {
+            let source = mac::CGEventSourceCreate(SOURCE_PRIVATE);
+            if !source.is_null() {
+                mac::CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+            }
+            let event = mac::CGEventCreateMouseEvent(source, MOUSE_MOVED, pt, 0);
+            if !event.is_null() {
+                mac::CGEventSetIntegerValueField(
+                    event,
+                    mouse_block::USER_DATA,
+                    enigo::EVENT_MARKER as i64,
+                );
+                mac::CGEventPost(HID_TAP, event);
+                mac::CFRelease(event as *const _);
+            }
+            if !source.is_null() {
+                mac::CFRelease(source as *const _);
+            }
+        }
+    }
+}
+
 /**
  * Scrolling Capture: hold the pointer at `(x, y)` so moving the mouse does
  * nothing until unlock_pointer; call it again to hold it somewhere else.
@@ -322,14 +398,16 @@ pub fn set_cursor(x: i32, y: i32) {
 #[cfg(target_os = "macos")]
 pub fn lock_pointer(x: i32, y: i32) -> bool {
     let blocked = mouse_block::start(x, y);
-    let unhooked = unsafe {
+    unsafe {
         mac::CGWarpMouseCursorPosition(mac::CGPoint {
             x: x as f64,
             y: y as f64,
         });
-        mac::CGAssociateMouseAndMouseCursorPosition(0) == 0
-    };
-    blocked || unhooked
+        if blocked {
+            mac::CGAssociateMouseAndMouseCursorPosition(0);
+        }
+    }
+    blocked
 }
 
 #[cfg(target_os = "windows")]
@@ -499,6 +577,44 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
         unsafe {
             let _: () = msg_send![ns_window, setFrame: frame, display: false];
             let _: () = msg_send![ns_window, setLevel: LEVEL];
+        }
+    });
+}
+
+/// Place a Scrolling Capture border strip using global CoreGraphics points
+/// converted to AppKit coordinates, so it always lines up with `rest_spot`
+/// across multi-monitor and mixed-DPI layouts.
+#[cfg(target_os = "macos")]
+pub fn place_frame_strip(window: &tauri::WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ns_window) = target.ns_window() else {
+            return;
+        };
+        let ns_window = ns_window as *mut AnyObject;
+        if ns_window.is_null() {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let screens = NSScreen::screens(mtm);
+        let Some(primary) = screens.iter().next() else {
+            return;
+        };
+        let flip = primary.frame().size.height;
+        let frame = NSRect::new(
+            NSPoint::new(x as f64, flip - y as f64 - height as f64),
+            NSSize::new(width as f64, height as f64),
+        );
+        unsafe {
+            let _: () = msg_send![ns_window, setFrame: frame, display: true];
         }
     });
 }
