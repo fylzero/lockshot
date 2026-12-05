@@ -115,6 +115,7 @@ export function installMock() {
     resizeWindowToCapture: true,
     alwaysActualSize: false,
     theme: "system",
+    toastPosition: "bottom-left",
     opacity: 0.05,
     blur: 30,
     backgroundColor: "#ffffff",

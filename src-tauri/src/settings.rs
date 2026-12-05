@@ -115,6 +115,9 @@ pub struct Settings {
     /// capture opens at 1:1 if it fits and is shrunk to fit if it does not.
     pub always_actual_size: bool,
     pub theme: String,
+    /// Where toasts show in the window: "top-left", "middle-center",
+    /// "bottom-right" and so on, nine in all.
+    pub toast_position: String,
     /// How solid the background behind the image is, 0.05 to 1.
     /// Lower shows the desktop through it.
     pub opacity: f32,
@@ -153,6 +156,7 @@ impl Default for Settings {
             resize_window_to_capture: true,
             always_actual_size: false,
             theme: "system".into(),
+            toast_position: "bottom-left".into(),
             opacity: 0.05,
             blur: 30,
             background_color: "#ffffff".into(),
@@ -218,6 +222,17 @@ pub fn to_json(settings: &Settings) -> Result<String, String> {
 }
 
 pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+pub const TOAST_POSITIONS: [&str; 9] = [
+    "top-left",
+    "top-center",
+    "top-right",
+    "middle-left",
+    "middle-center",
+    "middle-right",
+    "bottom-left",
+    "bottom-center",
+    "bottom-right",
+];
 pub const SCROLL_DIRECTIONS: [&str; 2] = ["down", "up"];
 pub const SCROLL_OUTPUTS: [&str; 3] = ["both", "image", "pages"];
 pub const SCROLL_DELAY_MS: std::ops::RangeInclusive<u32> = 100..=5000;
@@ -270,6 +285,12 @@ pub fn from_json(raw: &str) -> Result<Settings, String> {
     }
     if !THEMES.contains(&settings.theme.as_str()) {
         return Err(format!("\"theme\" must be one of {}.", THEMES.join(", ")));
+    }
+    if !TOAST_POSITIONS.contains(&settings.toast_position.as_str()) {
+        return Err(format!(
+            "\"toastPosition\" must be one of {}.",
+            TOAST_POSITIONS.join(", ")
+        ));
     }
     if !SCROLL_DIRECTIONS.contains(&settings.scroll_direction.as_str()) {
         return Err("\"scrollDirection\" must be \"down\" or \"up\".".into());
@@ -389,6 +410,7 @@ mod tests {
         assert_eq!(parsed.jpeg_quality, 90);
         assert!(parsed.launch_at_login);
         assert!(parsed.keep_running_in_background);
+        assert_eq!(parsed.toast_position, "bottom-left");
     }
 
     #[test]
@@ -432,6 +454,7 @@ mod tests {
         assert!(from_json(r#"{ "jpegQuality": 0 }"#).is_err());
         assert!(from_json(r#"{ "jpegQuality": 300 }"#).is_err());
         assert!(from_json(r#"{ "theme": "blue" }"#).is_err());
+        assert!(from_json(r#"{ "toastPosition": "left" }"#).is_err());
         assert!(from_json(r#"{ "setupStep": "later" }"#).is_err());
         assert!(from_json(r#"{ "copyOnCapture": "yes" }"#).is_err());
         assert!(from_json(r#"{ "launchAtLogin": 1 }"#).is_err());

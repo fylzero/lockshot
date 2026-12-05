@@ -9,6 +9,7 @@ import JsonEditor from "../components/JsonEditor.vue";
 import PermissionCard from "../components/PermissionCard.vue";
 import InputPermissionCard from "../components/InputPermissionCard.vue";
 import SystemShortcutNotice from "../components/SystemShortcutNotice.vue";
+import ToastPositionPicker from "../components/ToastPositionPicker.vue";
 import { api, errorMessage } from "../api";
 import { env, saveSettingsSoon, settings, showToast, systemShortcuts } from "../store";
 import { ALL_FORMATS, FORMAT_INFO } from "../formats";
@@ -16,7 +17,7 @@ import { DEFAULT_TEMPLATE, FILENAME_TOKENS, formatFilename } from "../filename";
 import { HOTKEY_ACTIONS, formatAccelerator, pcKeyboardPreset, systemClashes, systemPreset } from "../hotkeys";
 import { THEME_OPTIONS, resolvedTheme } from "../theme";
 import { fileManagerName, isMac, isWindows, modKey } from "../platform";
-import type { HotkeyAction } from "../types";
+import type { HotkeyAction, ToastPosition } from "../types";
 
 /* A custom value from the JSON editor shows up in the list too. */
 const scrollPageLimits = computed(() =>
@@ -47,6 +48,13 @@ function setBackgroundColor(value: string) {
   if (!settings.value) return;
   settings.value.backgroundColor = value;
   saveSettingsSoon();
+}
+
+function setToastPosition(position: ToastPosition) {
+  if (!settings.value) return;
+  settings.value.toastPosition = position;
+  saveSettingsSoon();
+  showToast("Toasts will show here.");
 }
 
 const SECTIONS = [
@@ -553,6 +561,13 @@ const EDITOR_KEYS = [
                 {{ t.label }}
               </button>
             </div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Toast position
+              <small>Where messages like “Copied” pop up in the window.</small>
+            </div>
+            <ToastPositionPicker :model-value="settings.toastPosition" @update:model-value="setToastPosition" />
           </div>
           <div class="row">
             <div class="row-label">

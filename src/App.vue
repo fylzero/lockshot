@@ -19,6 +19,7 @@ import {
   showToast,
   toast,
 } from "./store";
+import { toastLayerClass } from "./toastPosition";
 import type { CaptureReady, Settings } from "./types";
 
 const router = useRouter();
@@ -176,7 +177,7 @@ onBeforeUnmount(() => {
       </template>
     </Modal>
 
-    <div class="toast-layer" aria-live="polite">
+    <div class="toast-layer" :class="toastLayerClass(settings?.toastPosition)" aria-live="polite">
       <Transition name="toast">
         <div v-if="toast" :key="toast.id" class="toast" :class="{ error: toast.kind === 'error' }">
           <span>{{ toast.message }}</span>

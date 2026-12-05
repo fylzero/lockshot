@@ -1,3 +1,6 @@
+import type { ToastPosition } from "./toastPosition";
+
+export type { ToastPosition } from "./toastPosition";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 export type ExportFormat = "png" | "jpg" | "heic" | "tiff" | "gif" | "bmp" | "pdf";
@@ -48,6 +51,8 @@ export interface Settings {
   /** Open every capture at 1:1, even one too big for the window. */
   alwaysActualSize: boolean;
   theme: ThemePreference;
+  /** Where toasts show in the window: one of the nine spots in toastPosition.ts. */
+  toastPosition: ToastPosition;
   /** How solid the background behind the image is, 0.05–1. */
   opacity: number;
   /** Blur radius behind that see-through background; 0 is off. */
