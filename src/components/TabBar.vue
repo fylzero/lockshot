@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useRoute, useRouter } from "vue-router";
 import Icon from "./Icon.vue";
@@ -12,6 +12,7 @@ import { useTabs } from "../tabs";
 import { useUpdater } from "../composables/useUpdater";
 import type { CaptureMode } from "../types";
 import { isMac } from "../platform";
+import { vTabOverflow } from "../tabOverflow";
 
 const route = useRoute();
 const router = useRouter();
@@ -41,8 +42,6 @@ function openChangelog() {
   void router.push("/changelog");
 }
 
-const tabList = ref<HTMLElement | null>(null);
-
 /* On macOS the window buttons sit in the tab bar's left corner, so the bar
    leaves room for them, except in full screen, where macOS hides them. */
 const fullscreen = ref(false);
@@ -67,25 +66,6 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => unlistenResize?.());
-
-/* A vertical wheel or swipe scrolls the tabs sideways. */
-function onWheel(event: WheelEvent) {
-  const el = tabList.value;
-  if (!el || el.scrollWidth <= el.clientWidth) return;
-  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-    el.scrollLeft += event.deltaY;
-    event.preventDefault();
-  }
-}
-
-/* Keep the active tab visible, so a new capture's tab never opens off screen. */
-watch(
-  () => [active.value, tabs.value.length],
-  async () => {
-    await nextTick();
-    tabList.value?.querySelector<HTMLElement>(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  },
-);
 
 const TAB_ICONS: Record<string, string> = { editor: "image", settings: "settings", changelog: "changelog" };
 
@@ -155,7 +135,7 @@ function chooseCapture(mode: CaptureMode) {
     aria-label="Open views"
     data-tauri-drag-region
   >
-    <div ref="tabList" class="tab-list" data-tauri-drag-region @wheel="onWheel">
+    <div v-tab-overflow class="tab-list" data-tauri-drag-region>
       <div
         class="tab pinned"
         :class="{ active: active === 'home' }"

@@ -2118,17 +2118,6 @@ button.tab-tool.update:hover:not(:disabled) {
   height: var(--tool-height);
 }
 
-/* The tab strip scrolls sideways when tabs overflow, but never shows a
-   scrollbar: with "always show scrollbars" on, one would sit across the tabs.
-   The wheel scrolls it, and the active tab is kept in view. */
-.tab-list {
-  scrollbar-width: none;
-}
-
-.tab-list::-webkit-scrollbar {
-  display: none;
-}
-
 /* Home is an icon-only tab in the corner, and stays put at the left
    while the other tabs scroll under it. */
 .tab.pinned {
@@ -2158,10 +2147,6 @@ button.tab-tool.update:hover:not(:disabled) {
   border-right: 1px solid var(--border);
 }
 
-/* Tabs scrolled into view land beside Home, not under it. */
-.tab-list {
-  scroll-padding-inline-start: 42px;
-}
 
 .tab.pinned .tab-icon.brand {
   width: 1.15rem;
@@ -2270,4 +2255,62 @@ button.tab-tool.update:hover:not(:disabled) {
   align-self: flex-start;
   padding: 0.25rem;
   color: var(--muted);
+}
+
+/*
+ * A tab row with v-tab-overflow scrolls sideways like Dispatch's tab bar: it
+ * never shows a scrollbar, and an edge fades out while more tabs are past it,
+ * so it's clear the row scrolls that way. A tab scrolled into view stops clear
+ * of the fade.
+ */
+[data-tab-overflow] {
+  --fade-size: 48px;
+  --fade-start: 0px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--fade-size);
+}
+
+[data-tab-overflow]::-webkit-scrollbar {
+  display: none;
+}
+
+[data-tab-overflow][data-more-left],
+[data-tab-overflow][data-more-right] {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 var(--fade-start),
+    transparent var(--fade-start),
+    #000 calc(var(--fade-start) + var(--fade-left)),
+    #000 calc(100% - var(--fade-right)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 var(--fade-start),
+    transparent var(--fade-start),
+    #000 calc(var(--fade-start) + var(--fade-left)),
+    #000 calc(100% - var(--fade-right)),
+    transparent
+  );
+}
+
+[data-tab-overflow][data-more-left] {
+  --fade-left: var(--fade-size);
+}
+
+[data-tab-overflow][data-more-right] {
+  --fade-right: var(--fade-size);
+}
+
+/* Home stays put at the left, so the left fade starts after it, and a tab
+   scrolled into view lands clear of Home and the fade, not under them. */
+.tab-list[data-tab-overflow] {
+  scroll-padding-inline-start: calc(42px + var(--fade-size));
+}
+
+.tab-list[data-tab-overflow][data-more-left] {
+  --fade-start: 42px;
 }

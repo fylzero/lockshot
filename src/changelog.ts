@@ -11,6 +11,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     date: "December 4, 2026",
     notes: [
       "Settings has a new Toast position setting, under Appearance. Pick any of nine spots in the window, from the corners to the center, for messages like “Copied” to pop up; choosing one shows a sample there. Toasts still start at the bottom left.",
+      "When there are more tabs than fit, an edge of the tab bar fades out while more tabs are past it, matching Dispatch, so it's clear the row scrolls that way. The left fade starts after Home, which stays put, and the tab you switch to scrolls into view clear of the fade.",
     ],
   },
   {
