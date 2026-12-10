@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useRoute, useRouter } from "vue-router";
 import Icon from "./Icon.vue";
 import { api, errorMessage } from "../api";
-import { env, screenAllowed, settings, showToast, type CaptureDoc } from "../store";
+import { defaultCaptureName, env, screenAllowed, settings, showToast, type CaptureDoc } from "../store";
 import { formatAccelerator } from "../hotkeys";
 import { useTabs } from "../tabs";
 import { useUpdater } from "../composables/useUpdater";
@@ -143,8 +143,8 @@ async function startRename(capture: CaptureDoc | null) {
 function finishRename() {
   const capture = renaming.value;
   if (!capture) return;
-  const name = draft.value.trim();
-  if (name) capture.name = name;
+  /* Cleared out: back to the default name, with the time it was taken. */
+  capture.name = draft.value.trim() || defaultCaptureName(capture);
   renaming.value = null;
 }
 

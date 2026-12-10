@@ -145,6 +145,11 @@ watch(
   },
 );
 
+/** The name a capture gets from the file name template in Settings, stamped with when it was taken. */
+export function defaultCaptureName(capture: CaptureReady & { takenAt: Date }) {
+  return formatFilename(settings.value?.filenameTemplate ?? "", capture.takenAt, capture);
+}
+
 /** Add a capture as a new editor tab (or return the one already open). */
 export function openCapture(ready: CaptureReady): CaptureDoc {
   const existing = captures.value.find((c) => c.id === ready.id);
@@ -153,7 +158,7 @@ export function openCapture(ready: CaptureReady): CaptureDoc {
   const doc: CaptureDoc = {
     ...ready,
     takenAt,
-    name: ready.name || formatFilename(settings.value?.filenameTemplate ?? "", takenAt, ready),
+    name: ready.name || defaultCaptureName({ ...ready, takenAt }),
   };
   captures.value.push(doc);
   return doc;
