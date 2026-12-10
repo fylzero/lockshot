@@ -606,9 +606,9 @@ function paint() {
   ctx.drawImage(img, 0, 0);
   for (const shape of shapes.value) {
     if (editing.value?.id === shape.id) continue;
-    drawShape(ctx, shape, img);
+    drawShape(ctx, shape);
   }
-  if (draft) drawShape(ctx, draft, img);
+  if (draft) drawShape(ctx, draft);
 
   const line = Math.max(1, 1.5 / cssScale.value);
   const selected = selectedShape.value;

@@ -326,7 +326,7 @@ function resample(i: number, src: CanvasImageSource, from: Rect, w: number, h: n
   return c;
 }
 
-function drawBlur(ctx: CanvasRenderingContext2D, s: SegmentShape, source: CanvasImageSource) {
+function drawBlur(ctx: CanvasRenderingContext2D, s: SegmentShape) {
   const r = normalize(s.x1, s.y1, s.x2, s.y2);
   if (r.w < 1 || r.h < 1) return;
   if (s.redact === "white" || s.redact === "black") {
@@ -341,7 +341,17 @@ function drawBlur(ctx: CanvasRenderingContext2D, s: SegmentShape, source: Canvas
    * starts out fine.
    */
   const block = Math.max(3, s.width / 2, Math.sqrt(r.w * r.h) / 12);
-  const area: Rect = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+  /*
+   * Sample the canvas as drawn so far (screenshot plus earlier annotations),
+   * converting to canvas pixels so a translated viewport (cropped editor view)
+   * maps to the right region and stays inside the canvas bounds.
+   */
+  const t = ctx.getTransform();
+  const x0 = Math.max(0, Math.round(r.x + t.e));
+  const y0 = Math.max(0, Math.round(r.y + t.f));
+  const x1 = Math.min(ctx.canvas.width, Math.round(r.x + r.w + t.e));
+  const y1 = Math.min(ctx.canvas.height, Math.round(r.y + r.h + t.f));
+  const area: Rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   if (area.w < 1 || area.h < 1) return;
   const gw = Math.max(1, Math.round(area.w / block));
   const gh = Math.max(1, Math.round(area.h / block));
@@ -354,7 +364,7 @@ function drawBlur(ctx: CanvasRenderingContext2D, s: SegmentShape, source: Canvas
    */
   let w = area.w;
   let h = area.h;
-  let cur: CanvasImageSource = source;
+  let cur: CanvasImageSource = ctx.canvas;
   let from = area;
   let i = 0;
   do {
@@ -367,16 +377,17 @@ function drawBlur(ctx: CanvasRenderingContext2D, s: SegmentShape, source: Canvas
 
   /* Blow the blocks back up with no smoothing, for crisp square edges. */
   ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(cur, 0, 0, gw, gh, area.x, area.y, area.w, area.h);
   ctx.restore();
 }
 
 /**
- * Draw one shape. `source` is the untouched screenshot, which the pixelate
- * tool samples so redaction never picks up other annotations.
+ * Draw one shape onto `ctx`. The pixelate tool samples `ctx.canvas` so it
+ * pixelates earlier annotations and text along with the screenshot.
  */
-export function drawShape(ctx: CanvasRenderingContext2D, shape: Shape, source: CanvasImageSource) {
+export function drawShape(ctx: CanvasRenderingContext2D, shape: Shape) {
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -426,7 +437,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: Shape, source: C
       strokePoints(ctx, shape.points);
       break;
     case "blur":
-      drawBlur(ctx, shape, source);
+      drawBlur(ctx, shape);
       break;
     case "text": {
       ctx.font = `700 ${shape.size}px ${TEXT_FONT}`;
@@ -473,7 +484,7 @@ export function renderFinal(source: ImageBitmap, shapes: Shape[], crop: Rect | n
   full.height = source.height;
   const ctx = full.getContext("2d")!;
   ctx.drawImage(source, 0, 0);
-  for (const shape of shapes) drawShape(ctx, shape, source);
+  for (const shape of shapes) drawShape(ctx, shape);
   if (!crop) return full;
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(crop.w));

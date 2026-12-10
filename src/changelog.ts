@@ -10,6 +10,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     version: "1.8.1",
     date: "December 10, 2026",
     notes: [
+      "The pixelate tool now pixelates text and other annotations drawn underneath it, instead of sampling only the original screenshot.",
       "On macOS, the floating toolbar, zoom bar, and their menus now fade their drop shadows out smoothly instead of clipping them into a visible box on light backgrounds.",
     ],
   },
