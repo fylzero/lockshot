@@ -43,6 +43,8 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     *PENDING_ROUTE.lock().unwrap() = route.map(str::to_string);
     #[cfg(target_os = "macos")]
     {
+        /* Queued ahead of the policy switch, so it sees the policy as it was. */
+        let _ = app.run_on_main_thread(platform::deactivate_if_accessory);
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
         if cfg!(debug_assertions) {
             let _ = app.run_on_main_thread(platform::restore_dock_icon);

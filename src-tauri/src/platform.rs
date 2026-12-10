@@ -1391,6 +1391,37 @@ pub fn restore_dock_icon() {
 }
 
 /**
+ * Step Lockshot back from the front if it is active while still menu-bar-only,
+ * so the activation that shows the window next counts as a regular app's.
+ *
+ * A capture's overlay activates Lockshot while it is an accessory, and the
+ * editor then turns it into a regular app while it is already active. macOS
+ * adds it to the end of the Cmd+Tab list then and never sees an activation to
+ * move it up, so after clicking into another app, Cmd+Tab offered every other
+ * app before Lockshot. Run on the main thread before switching the policy to
+ * regular; the window's show and focus reactivate Lockshot right after.
+ */
+#[cfg(target_os = "macos")]
+pub fn deactivate_if_accessory() {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+
+    /// NSApplicationActivationPolicyAccessory
+    const ACCESSORY: isize = 1;
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+        let policy: isize = msg_send![app, activationPolicy];
+        let active: Bool = msg_send![app, isActive];
+        if policy == ACCESSORY && active.as_bool() {
+            let _: () = msg_send![app, deactivate];
+        }
+    }
+}
+
+/**
  * Give an unbundled dev binary its proper name in Cmd+Tab, the Dock and
  * Activity Monitor. LaunchServices names it after the executable file and
  * does not reliably read the Info.plist Tauri embeds, so the app switcher

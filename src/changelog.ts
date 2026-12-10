@@ -7,6 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.7.1",
+    date: "December 9, 2026",
+    notes: [
+      "On macOS, Lockshot takes its proper place in Command-Tab after a capture. Before, if you took a screenshot and then clicked into another app, Command-Tab listed Lockshot last instead of right after the app you're in.",
+      "On macOS, the editor window fades out of the way while you drag the file icon, so you can drop the image on a folder or app the window was covering. It comes back as soon as you let go.",
+    ],
+  },
+  {
     version: "1.7.0",
     date: "December 4, 2026",
     notes: [

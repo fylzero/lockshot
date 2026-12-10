@@ -416,6 +416,7 @@ mod mac {
 
             #[unsafe(method(draggingSession:endedAtPoint:operation:))]
             fn ended(&self, _session: &NSDraggingSession, _point: NSPoint, _op: NSDragOperation) {
+                step_aside(&self.ivars().window, false);
                 self.release_page();
             }
         }
@@ -518,6 +519,21 @@ mod mac {
     );
 
     const FILE_URL: &str = "public.file-url";
+
+    /**
+     * Fade the editor out of the way while its file is dragged, and let the
+     * pointer through to whatever is behind it, so the file can be dropped on
+     * an app or folder the window was covering. It fades back in when the drag
+     * ends, dropped or not.
+     */
+    fn step_aside(window: &NSWindow, aside: bool) {
+        window.setIgnoresMouseEvents(aside);
+        let alpha = if aside { 0.0 } else { 1.0 };
+        unsafe {
+            let animator: Retained<AnyObject> = msg_send![window, animator];
+            let _: () = msg_send![&animator, setAlphaValue: alpha];
+        }
+    }
 
     fn file_url(path: &std::path::Path) -> Retained<NSURL> {
         NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&path.to_string_lossy()), false)
@@ -717,6 +733,7 @@ mod mac {
             super::first_mouse::keep_behind();
         }
         session.setAnimatesToStartingPositionsOnCancelOrFail(true);
+        step_aside(window, true);
         SOURCE.with(|s| *s.borrow_mut() = Some((source, delegate)));
         Ok(())
     }
