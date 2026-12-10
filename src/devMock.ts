@@ -187,6 +187,11 @@ export function installMock() {
       case "start_drag":
       case "set_drag_handle":
         return null;
+      /* The browser has no floating toolbar window: the tools stay in the editor. */
+      case "toolbar_want":
+        return { tools: false, zoom: false, file: false };
+      case "toolbar_layout":
+        return null;
       case "plugin:dialog|open":
         return "/Users/demo/Pictures/Sample.png";
       case "open_image":

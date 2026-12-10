@@ -17,6 +17,7 @@ mod scrolling;
 mod settings;
 mod stitch;
 mod system_shortcuts;
+mod toolbar;
 mod tray;
 mod window_list;
 
@@ -68,6 +69,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     });
     let _ = window.show();
     let _ = window.set_focus();
+    toolbar::update(app);
 }
 
 /// Back to living in the tray. On macOS that also drops the Dock icon.
@@ -75,6 +77,7 @@ pub fn hide_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
+    toolbar::update(app);
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
@@ -174,6 +177,7 @@ pub fn run() {
             app.manage(capture::CaptureState::default());
             app.manage(hotkeys::HotkeyState::default());
             app.manage(quick_save::ToastState::default());
+            app.manage(toolbar::ToolbarState::default());
             let errors = hotkeys::register_all(&handle, &settings.hotkeys);
             tray::build(&handle, &settings)?;
             /* Build the capture overlays ahead of time so area capture opens instantly. */
@@ -207,9 +211,18 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    hide_main(window.app_handle());
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        hide_main(window.app_handle());
+                    }
+                    /* The floating tools follow the editor, or come inside when there's no room. */
+                    WindowEvent::Moved(_)
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. } => {
+                        toolbar::update(window.app_handle());
+                    }
+                    _ => {}
                 }
             }
         })
@@ -257,6 +270,9 @@ pub fn run() {
             commands::reregister_hotkeys,
             commands::set_system_screenshot_shortcuts,
             commands::hide_main,
+            toolbar::toolbar_want,
+            toolbar::toolbar_layout,
+            toolbar::file_menu_layout,
             commands::toast_pending,
             commands::toast_dismiss,
             commands::toast_edit,

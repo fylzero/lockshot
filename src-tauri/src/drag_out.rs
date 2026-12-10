@@ -523,10 +523,23 @@ mod mac {
     /**
      * Fade the editor out of the way while its file is dragged, and let the
      * pointer through to whatever is behind it, so the file can be dropped on
-     * an app or folder the window was covering. It fades back in when the drag
-     * ends, dropped or not.
+     * an app or folder the window was covering. Its floating tools and zoom
+     * bar, child windows of the editor's, go with it. They all fade back in
+     * when the drag ends, dropped or not.
      */
     fn step_aside(window: &NSWindow, aside: bool) {
+        /* Dragged from a floating panel: the whole group goes, from the editor down. */
+        let parent: Option<Retained<NSWindow>> = unsafe { msg_send![window, parentWindow] };
+        let window = parent.as_deref().unwrap_or(window);
+        fade(window, aside);
+        let children: Option<Retained<NSArray<NSWindow>>> =
+            unsafe { msg_send![window, childWindows] };
+        for child in children.iter().flat_map(|c| c.to_vec()) {
+            fade(&child, aside);
+        }
+    }
+
+    fn fade(window: &NSWindow, aside: bool) {
         window.setIgnoresMouseEvents(aside);
         let alpha = if aside { 0.0 } else { 1.0 };
         unsafe {

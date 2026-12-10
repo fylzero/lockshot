@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { writeImage } from "@tauri-apps/plugin-clipboard-manager";
+import { emit as emitEvent, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Icon from "../components/Icon.vue";
-import FileMenu from "../components/FileMenu.vue";
-import FileBadge from "../components/FileBadge.vue";
+import ToolIsland from "../components/ToolIsland.vue";
+import ZoomBar from "../components/ZoomBar.vue";
+import FilePanel from "../components/FilePanel.vue";
+import { useExport } from "../composables/useExport";
 import type { ExportFormat } from "../types";
 import {
   bounds,
@@ -28,7 +31,25 @@ import {
   type TextShape,
   type Tool,
 } from "../annotate";
-import { settings, showToast, type CaptureDoc } from "../store";
+import { env, floating, settings, showToast, type CaptureDoc } from "../store";
+import {
+  COLORS,
+  REDACT_MODES,
+  SHAPE_TOOLS,
+  SIZES,
+  PANEL_ACTION,
+  PANEL_HELLO,
+  PANEL_MENU_OPEN,
+  PANEL_STATE,
+  TOOLS,
+  type FileAction,
+  type FileState,
+  type Panel,
+  type ToolbarAction,
+  type ToolbarState,
+  type ZoomAction,
+  type ZoomState,
+} from "../toolbar";
 
 /*
  * One editor per open capture. App.vue keeps every one alive and shows the
@@ -37,45 +58,7 @@ import { settings, showToast, type CaptureDoc } from "../store";
 const props = defineProps<{ capture: CaptureDoc; active: boolean }>();
 import { api, errorMessage } from "../api";
 import { loadBitmap } from "../pixels";
-import { modKey } from "../platform";
-
-/* Arrow, the most used, gets its own button, left of the shape tools. */
-const ARROW_TOOL = { id: "arrow" as Tool, label: "Arrow", key: "A" };
-/* The other drawing tools share one button that shows whichever is picked and opens a menu of the rest. */
-const SHAPE_TOOLS: { id: Tool; label: string; key: string }[] = [
-  { id: "line", label: "Line", key: "L" },
-  { id: "rect", label: "Rectangle", key: "R" },
-  { id: "ellipse", label: "Ellipse", key: "O" },
-  { id: "pen", label: "Pen", key: "P" },
-  { id: "highlighter", label: "Highlighter", key: "H" },
-  { id: "step", label: "Numbered step", key: "N" },
-];
-const OTHER_TOOLS: { id: Tool; label: string; key: string }[] = [
-  { id: "text", label: "Text", key: "T" },
-  { id: "crop", label: "Crop", key: "C" },
-];
-/* Redact has its own menu button, after Text, picking how it hides an area. */
-const REDACT_TOOL = { id: "blur" as Tool, label: "Redact", key: "B" };
-const TOOLS = [ARROW_TOOL, ...SHAPE_TOOLS, ...OTHER_TOOLS, REDACT_TOOL];
-const COLORS = ["#f5418c", "#e40010", "#fc7502", "#fef236", "#06e617", "#00caeb", "#a233ff", "#ffffff", "#000000"];
-const SIZES = [
-  { label: "Extra small", stroke: 2, text: 16, step: 11 },
-  { label: "Small", stroke: 4, text: 22, step: 14 },
-  { label: "Medium", stroke: 7, text: 32, step: 18 },
-  { label: "Large", stroke: 11, text: 46, step: 24 },
-  { label: "Extra large", stroke: 16, text: 64, step: 32 },
-];
-const REDACT_MODES: { id: RedactMode; label: string }[] = [
-  { id: "pixelate", label: "Pixelate" },
-  { id: "white", label: "Redact white" },
-  { id: "black", label: "Redact black" },
-];
-const OUTLINES: { id: TextOutline; label: string }[] = [
-  { id: "auto", label: "Automatic" },
-  { id: "black", label: "Black" },
-  { id: "white", label: "White" },
-  { id: "none", label: "None" },
-];
+import { isMac } from "../platform";
 
 /* The last shape, color, size and redact mode picked, kept across restarts.
    The tool itself always starts on Arrow for each new capture. */
@@ -119,7 +102,8 @@ const editing = ref<TextShape | null>(null);
 const editingText = ref("");
 const past = ref<{ shapes: Shape[]; crop: Rect | null }[]>([]);
 const future = ref<{ shapes: Shape[]; crop: Rect | null }[]>([]);
-const openMenu = ref<"shape" | "color" | "size" | "outline" | "redact" | null>(null);
+/** Bumped to close the tool column's open menu, on a press elsewhere in the editor. */
+const closeMenus = ref(0);
 
 const image = shallowRef<ImageBitmap | null>(null);
 const loadError = ref("");
@@ -150,8 +134,6 @@ const outputSize = computed(() => {
   return r ? { width: Math.round(r.w), height: Math.round(r.h) } : { width: width.value, height: height.value };
 });
 const selectedShape = computed(() => shapes.value.find((s) => s.id === selectedId.value) ?? null);
-const currentShapeTool = computed(() => SHAPE_TOOLS.find((t) => t.id === shapeTool.value)!);
-const currentRedact = computed(() => REDACT_MODES.find((m) => m.id === redactMode.value)!);
 const showOutline = computed(
   () => tool.value === "text" || !!editing.value || selectedShape.value?.kind === "text",
 );
@@ -209,7 +191,7 @@ const STAGE_PAD = 48;
  */
 const TOOLBAR_GAP = 12;
 const toolbar = ref<HTMLDivElement | null>(null);
-const toolIsland = ref<HTMLDivElement | null>(null);
+const toolIsland = ref<InstanceType<typeof ToolIsland> | null>(null);
 /** Where the tool column ends on the left, and where the stage's top edge is, in CSS pixels. */
 const toolbarEdges = ref({ left: 0, top: 0 });
 /** How much more room the left and top of the stage take than the other sides. */
@@ -218,10 +200,11 @@ const extraTop = () => toolbarEdges.value.top + TOOLBAR_GAP - STAGE_PAD / 2;
 
 function measureToolbars() {
   const bar = toolbar.value;
-  const island = toolIsland.value;
-  if (!bar || !island) return;
+  const island = toolIsland.value?.root;
+  if (!bar) return;
   toolbarEdges.value = {
-    left: bar.offsetLeft + island.offsetLeft + island.offsetWidth,
+    /* With the tools floating beside the window, the usual padding on the left too. */
+    left: island ? bar.offsetLeft + island.offsetLeft + island.offsetWidth : STAGE_PAD / 2 - TOOLBAR_GAP,
     /* Nothing sits along the top now: the usual padding, as on the other sides. */
     top: STAGE_PAD / 2 - TOOLBAR_GAP,
   };
@@ -377,12 +360,16 @@ const cropActionsStyle = computed(() => {
 
 /* ---- Zoom ---- */
 
+/** The furthest the image zooms in, by hand or by Fit. */
+const MAX_ZOOM = 8;
+
+/** Fill the stage with the image, past 1:1 too, so it keeps fitting as the window grows. */
 function fit() {
   /* A hidden tab's stage measures 0; it refits when it becomes visible. */
   if (!stage.value || !view.value.w || !stage.value.clientWidth) return;
   const availW = Math.max(50, stage.value.clientWidth - STAGE_PAD - extraLeft()) * dpr;
   const availH = Math.max(50, stage.value.clientHeight - STAGE_PAD - extraTop()) * dpr;
-  zoom.value = Math.min(1, availW / view.value.w, availH / view.value.h);
+  zoom.value = Math.min(MAX_ZOOM, availW / view.value.w, availH / view.value.h);
 }
 
 /* The smallest window, as tauri.conf.json sets it. */
@@ -444,7 +431,7 @@ function windowResized(before: number[]) {
 
 function setZoom(next: number) {
   fitMode.value = false;
-  zoom.value = Math.min(8, Math.max(0.05, next));
+  zoom.value = Math.min(MAX_ZOOM, Math.max(0.05, next));
 }
 
 function onWheel(event: WheelEvent) {
@@ -636,7 +623,7 @@ function onPointerDown(event: PointerEvent) {
   /* Keep the browser from moving focus to the canvas, which would blur the
      text box this click may be about to open. */
   event.preventDefault();
-  openMenu.value = null;
+  closeMenus.value++;
   if (editing.value) {
     finishText();
     return;
@@ -938,57 +925,137 @@ function restyleSelected(change: { color?: string; size?: number; outline?: Text
 
 function pickTool(next: Tool) {
   tool.value = next;
-  openMenu.value = null;
+  closeMenus.value++;
 }
 
-function pickColor(next: string, close = true) {
+function pickColor(next: string) {
   color.value = next;
   restyleSelected({ color: next });
-  if (close) openMenu.value = null;
 }
 
 function pickSize(index: number) {
   sizeIndex.value = index;
   restyleSelected({ size: index });
-  openMenu.value = null;
 }
 
 function pickOutline(next: TextOutline) {
   textOutline.value = next;
   restyleSelected({ outline: next });
-  openMenu.value = null;
 }
 
 function pickRedact(next: RedactMode) {
   tool.value = "blur";
   redactMode.value = next;
   restyleSelected({ redact: next });
-  openMenu.value = null;
 }
 
-function toggleMenu(menu: NonNullable<typeof openMenu.value>) {
-  openMenu.value = openMenu.value === menu ? null : menu;
-}
-
-/* The drawing-tools and redact buttons also pick the tool they show, so one
-   click can go straight to drawing without choosing from the menu. */
-function pickAndToggle(next: Tool, menu: "shape" | "redact") {
-  tool.value = next;
-  toggleMenu(menu);
-}
-
-/* Clicking the toolbar mustn't take focus from the text box being typed in,
-   or it would close before the new color or size reaches it. The file name
-   field still needs its own clicks. */
-function onToolbarMouseDown(event: MouseEvent) {
-  if ((event.target as HTMLElement).tagName !== "INPUT") event.preventDefault();
-}
-
+/* A press anywhere in the editor but the tool column closes its menu, which
+   also reaches the floating toolbar's. */
 function onWindowPointerDown(event: PointerEvent) {
-  if (!openMenu.value) return;
-  const target = event.target as HTMLElement | null;
-  if (!target?.closest(`[data-menu="${openMenu.value}"]`)) openMenu.value = null;
+  /* The floating file icon's menu is in another window: any press here is outside it. */
+  fileMenuOpen.value = false;
+  if (!(event.target as HTMLElement | null)?.closest(".tool-island, .file-corner")) closeMenus.value++;
 }
+
+/* ---- The tool column, here or floating beside the window ---- */
+
+const toolbarState = computed<ToolbarState>(() => ({
+  tool: tool.value,
+  shapeTool: shapeTool.value,
+  color: color.value,
+  sizeIndex: sizeIndex.value,
+  textOutline: textOutline.value,
+  redactMode: redactMode.value,
+  showOutline: showOutline.value,
+  canUndo: past.value.length > 0,
+  canRedo: future.value.length > 0,
+  canReset: shapes.value.length > 0 || !!crop.value,
+  closeMenus: closeMenus.value,
+}));
+
+function onToolbarAction(action: ToolbarAction) {
+  switch (action.type) {
+    case "tool":
+      tool.value = action.tool;
+      break;
+    case "color":
+      pickColor(action.color);
+      break;
+    case "size":
+      pickSize(action.index);
+      break;
+    case "outline":
+      pickOutline(action.outline);
+      break;
+    case "redact":
+      pickRedact(action.mode);
+      break;
+    case "undo":
+      undo();
+      break;
+    case "redo":
+      redo();
+      break;
+    case "reset":
+      clearAll();
+      break;
+  }
+}
+
+/* ---- The zoom bar, here or floating below the window ---- */
+
+const zoomState = computed<ZoomState>(() => ({
+  percent: Math.round(zoom.value * 100),
+  opening: opening.value,
+  fit: fitMode.value,
+  actual: !fitMode.value && zoom.value === 1,
+  width: outputSize.value.width,
+  height: outputSize.value.height,
+}));
+
+function onZoomAction(action: ZoomAction) {
+  if (action.type === "out") setZoom(zoom.value / 1.25);
+  else if (action.type === "in") setZoom(zoom.value * 1.25);
+  else if (action.type === "actual") setZoom(1);
+  else {
+    fitMode.value = true;
+    fit();
+  }
+}
+
+/*
+ * The floating panels (macOS) show the visible editor's tools and zoom and
+ * send their presses here. They get their state before they float too, so
+ * each can measure itself first.
+ */
+function sendPanel(panel: Panel) {
+  if (!isMac || !props.active || !image.value) return;
+  const state = panel === "tools" ? toolbarState.value : panel === "zoom" ? zoomState.value : fileState.value;
+  void emitEvent(PANEL_STATE, { panel, state }).catch(() => {});
+}
+watch([toolbarState, () => props.active, image], () => sendPanel("tools"));
+watch([zoomState, () => props.active, image], () => sendPanel("zoom"));
+const unlisten: UnlistenFn[] = [];
+void Promise.all([
+  listen<{ panel: Panel; action: ToolbarAction | ZoomAction | FileAction }>(PANEL_ACTION, ({ payload }) => {
+    if (!props.active) return;
+    if (payload.panel === "tools") onToolbarAction(payload.action as ToolbarAction);
+    else if (payload.panel === "zoom") onZoomAction(payload.action as ZoomAction);
+    else onFileAction(payload.action as FileAction);
+  }),
+  listen<Panel>(PANEL_HELLO, ({ payload }) => sendPanel(payload)),
+  /* A floating panel opened a menu: only one menu at a time, so close the rest here. */
+  listen<Panel>(PANEL_MENU_OPEN, ({ payload }) => {
+    if (payload === "file") return;
+    fileMenuOpen.value = false;
+    insideFile.value?.close();
+    /* Any other panel's menu closes the tools' too, wherever they are; the tools' own menu must stay. */
+    if (payload !== "tools") closeMenus.value++;
+  }),
+])
+  .then((fns) => unlisten.push(...fns))
+  .catch(() => {});
+onBeforeUnmount(() => unlisten.forEach((fn) => fn()));
 
 /* ---- Text entry ---- */
 
@@ -1122,12 +1189,101 @@ async function copy(quiet = false) {
   }
 }
 
-const fileMenu = ref<InstanceType<typeof FileMenu> | null>(null);
 /** Picked in the file icon's menu; the icon drags out in it. */
 const exportFormat = ref<ExportFormat>(settings.value?.format ?? "png");
+/* Every new capture starts from the default format in Settings. */
+watch(
+  () => props.capture.id,
+  () => {
+    exportFormat.value = settings.value?.format ?? "png";
+  },
+);
 /** Bumped on every edit, so the file icon knows when to write its file again. */
 const revision = ref(0);
 watch([shapes, crop, image], () => revision.value++);
+
+/* ---- The file icon and its menu, here or floating right of the window ---- */
+
+const exporter = useExport({
+  capture: () => props.capture,
+  render: renderPng,
+  ready: () => !!image.value,
+  format: exportFormat,
+});
+
+const fileState = computed<FileState>(() => ({
+  name: props.capture.name,
+  format: exportFormat.value,
+  formats: env.formats,
+  ready: !!image.value,
+  active: props.active,
+  typing: !!editing.value,
+  saving: exporter.busy.value,
+  revision: revision.value,
+  closeMenus: closeMenus.value,
+  menuOpen: fileMenuOpen.value,
+}));
+
+/** Render the image and write it for drag press `id`, wherever the icon was pressed. */
+async function writeDragFile(id: string) {
+  try {
+    const png = await renderPng();
+    await api.dragFile(png, { id, format: exportFormat.value, name: props.capture.name });
+  } catch (err) {
+    showToast(errorMessage(err), "error");
+  }
+}
+
+/*
+ * The floating icon's menu, in a window of its own beside the icon. It can't
+ * take the keyboard or see presses in this window, so this opens and closes
+ * it: a click on the icon toggles it; a press here, Escape, a pick in it, or
+ * Lockshot losing focus closes it.
+ */
+const fileMenuOpen = ref(false);
+/** The file icon and its menu, while drawn here. */
+const insideFile = ref<InstanceType<typeof FilePanel> | null>(null);
+
+function closeFileMenuOnEscape(event: KeyboardEvent) {
+  if (event.key !== "Escape") return;
+  /* Don't let the editor also treat this Escape as "deselect" or "cancel crop". */
+  event.stopPropagation();
+  fileMenuOpen.value = false;
+}
+
+function closeFileMenu() {
+  fileMenuOpen.value = false;
+}
+
+watch(fileMenuOpen, (open) => {
+  /* Only one menu at a time: the floating panels close theirs. */
+  if (open) void emitEvent(PANEL_MENU_OPEN, "file" satisfies Panel).catch(() => {});
+  if (open) {
+    window.addEventListener("keydown", closeFileMenuOnEscape, true);
+    window.addEventListener("blur", closeFileMenu);
+  } else {
+    window.removeEventListener("keydown", closeFileMenuOnEscape, true);
+    window.removeEventListener("blur", closeFileMenu);
+  }
+});
+watch([closeMenus, () => floating.value.file, () => props.active, () => props.capture.id], closeFileMenu);
+onBeforeUnmount(() => {
+  /* Watchers stop before this, so take the listeners off here. */
+  window.removeEventListener("keydown", closeFileMenuOnEscape, true);
+  window.removeEventListener("blur", closeFileMenu);
+});
+
+function onFileAction(action: FileAction) {
+  if (action.type === "menu") fileMenuOpen.value = !fileMenuOpen.value;
+  else if (action.type === "closeMenu") closeFileMenu();
+  else if (action.type === "write") void writeDragFile(action.id);
+  else if (action.type === "save") void exporter.save();
+  else if (action.type === "saveAs") void exporter.saveAs();
+  else if (action.type === "copy") void copy();
+  else if (env.formats.includes(action.format)) exportFormat.value = action.format;
+}
+
+watch([fileState, image], () => sendPanel("file"));
 
 /* ---- Keyboard ---- */
 
@@ -1151,7 +1307,7 @@ function onKeyDown(event: KeyboardEvent) {
     void copy();
   } else if (mod && key === "s") {
     event.preventDefault();
-    event.shiftKey ? fileMenu.value?.saveAs() : fileMenu.value?.save();
+    void (event.shiftKey ? exporter.saveAs() : exporter.save());
   } else if (mod && (key === "=" || key === "+")) {
     event.preventDefault();
     setZoom(zoom.value * 1.25);
@@ -1163,8 +1319,7 @@ function onKeyDown(event: KeyboardEvent) {
     fitMode.value = true;
     fit();
   } else if (key === "escape") {
-    if (openMenu.value) openMenu.value = null;
-    else if (tool.value === "crop") cancelCrop();
+    if (tool.value === "crop") cancelCrop();
     else selectedId.value = null;
   } else if (key === "enter" && tool.value === "crop") {
     event.preventDefault();
@@ -1213,13 +1368,25 @@ onMounted(() => {
     if (fitMode.value) fit();
   });
   if (stage.value) resizeObserver.observe(stage.value);
-  if (toolIsland.value) resizeObserver.observe(toolIsland.value);
+  if (toolIsland.value?.root) resizeObserver.observe(toolIsland.value.root);
 });
 
 watch(stage, (el, old) => {
   if (old) resizeObserver?.unobserve(old);
   if (el) resizeObserver?.observe(el);
 });
+
+/* The tool column leaves the window when it floats beside it and comes back when it can't. */
+watch(
+  () => toolIsland.value?.root ?? null,
+  (el, old) => {
+    if (old) resizeObserver?.unobserve(old);
+    if (el) resizeObserver?.observe(el);
+    measureToolbars();
+    if (fitMode.value) fit();
+  },
+  { flush: "post" },
+);
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
@@ -1231,227 +1398,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="editor">
-    <div ref="toolbar" class="toolbar" @mousedown="onToolbarMouseDown">
-      <div ref="toolIsland" class="tool-island">
-        <div class="tool-group">
-          <button
-            class="tool"
-            :class="{ active: tool === ARROW_TOOL.id }"
-            :title="`${ARROW_TOOL.label} (${ARROW_TOOL.key})`"
-            :aria-label="ARROW_TOOL.label"
-            @click="pickTool(ARROW_TOOL.id)"
-          >
-            <Icon :name="ARROW_TOOL.id" />
-          </button>
-          <div class="tool-menu" data-menu="shape">
-            <button
-              class="tool menu-trigger"
-              :class="{ active: tool === shapeTool, open: openMenu === 'shape' }"
-              :title="`Drawing tools: ${currentShapeTool.label}`"
-              aria-label="Drawing tools"
-              aria-haspopup="menu"
-              :aria-expanded="openMenu === 'shape'"
-              @click="pickAndToggle(shapeTool, 'shape')"
-            >
-              <Icon :name="shapeTool" />
-              <Icon name="chevron" class="chevron" />
-            </button>
-            <div v-if="openMenu === 'shape'" class="menu-pop" role="menu">
-              <button
-                v-for="t in SHAPE_TOOLS"
-                :key="t.id"
-                class="menu-item"
-                :class="{ active: tool === t.id }"
-                role="menuitemradio"
-                :aria-checked="tool === t.id"
-                @click="pickTool(t.id)"
-              >
-                <Icon :name="t.id" />
-                <span>{{ t.label }}</span>
-                <kbd>{{ t.key }}</kbd>
-              </button>
-            </div>
-          </div>
-          <template v-for="t in OTHER_TOOLS" :key="t.id">
-            <button
-              class="tool"
-              :class="{ active: tool === t.id }"
-              :title="`${t.label} (${t.key})`"
-              :aria-label="t.label"
-              @click="pickTool(t.id)"
-            >
-              <Icon :name="t.id" />
-            </button>
-            <div v-if="t.id === 'text'" class="tool-menu" data-menu="redact">
-              <button
-                class="tool menu-trigger"
-                :class="{ active: tool === 'blur', open: openMenu === 'redact' }"
-                :title="`Redact: ${currentRedact.label} (${REDACT_TOOL.key})`"
-                aria-label="Redact"
-                aria-haspopup="menu"
-                :aria-expanded="openMenu === 'redact'"
-                @click="pickAndToggle('blur', 'redact')"
-              >
-                <Icon v-if="redactMode === 'pixelate'" name="blur" />
-                <span v-else class="redact-sample" :class="`redact-${redactMode}`" />
-                <Icon name="chevron" class="chevron" />
-              </button>
-              <div v-if="openMenu === 'redact'" class="menu-pop" role="menu">
-                <button
-                  v-for="m in REDACT_MODES"
-                  :key="m.id"
-                  class="menu-item"
-                  :class="{ active: tool === 'blur' && redactMode === m.id }"
-                  role="menuitemradio"
-                  :aria-checked="tool === 'blur' && redactMode === m.id"
-                  @click="pickRedact(m.id)"
-                >
-                  <Icon v-if="m.id === 'pixelate'" name="blur" />
-                  <span v-else class="redact-sample" :class="`redact-${m.id}`" />
-                  <span>{{ m.label }}</span>
-                </button>
-              </div>
-            </div>
-          </template>
-        </div>
-
-        <template v-if="tool !== 'crop'">
-          <span class="divider" />
-          <div class="tool-group">
-            <div class="tool-menu" data-menu="color">
-              <button
-                class="tool menu-trigger"
-                :class="{ open: openMenu === 'color' }"
-                :title="`Color ${color}`"
-                aria-label="Color"
-                aria-haspopup="menu"
-                :aria-expanded="openMenu === 'color'"
-                @click="toggleMenu('color')"
-              >
-                <span class="swatch-dot" :style="{ background: color }" />
-                <Icon name="chevron" class="chevron" />
-              </button>
-              <div v-if="openMenu === 'color'" class="menu-pop swatch-grid" role="menu">
-                <button
-                  v-for="c in COLORS"
-                  :key="c"
-                  class="swatch"
-                  :class="{ active: color === c }"
-                  :style="{ background: c }"
-                  :title="c"
-                  :aria-label="`Color ${c}`"
-                  @click="pickColor(c)"
-                />
-                <label class="swatch swatch-custom" :class="{ active: !COLORS.includes(color) }" title="Custom color">
-                  <input type="color" :value="color" @input="pickColor(($event.target as HTMLInputElement).value, false)" />
-                </label>
-              </div>
-            </div>
-
-            <div class="tool-menu" data-menu="size">
-              <button
-                class="tool menu-trigger"
-                :class="{ open: openMenu === 'size' }"
-                :title="`Size: ${SIZES[sizeIndex].label}`"
-                aria-label="Size"
-                aria-haspopup="menu"
-                :aria-expanded="openMenu === 'size'"
-                @click="toggleMenu('size')"
-              >
-                <span class="size-slot">
-                  <span class="size-dot" :style="{ width: `${4 + sizeIndex * 2.5}px`, height: `${4 + sizeIndex * 2.5}px` }" />
-                </span>
-                <Icon name="chevron" class="chevron" />
-              </button>
-              <div v-if="openMenu === 'size'" class="menu-pop" role="menu">
-                <button
-                  v-for="(s, i) in SIZES"
-                  :key="s.label"
-                  class="menu-item"
-                  :class="{ active: sizeIndex === i }"
-                  role="menuitemradio"
-                  :aria-checked="sizeIndex === i"
-                  @click="pickSize(i)"
-                >
-                  <span class="size-slot">
-                    <span class="size-dot" :style="{ width: `${4 + i * 2.5}px`, height: `${4 + i * 2.5}px` }" />
-                  </span>
-                  <span>{{ s.label }}</span>
-                  <kbd>{{ i + 1 }}</kbd>
-                </button>
-              </div>
-            </div>
-
-            <div v-if="showOutline" class="tool-menu" data-menu="outline">
-              <button
-                class="tool menu-trigger"
-                :class="{ open: openMenu === 'outline' }"
-                :title="`Text outline: ${OUTLINES.find((o) => o.id === textOutline)!.label}`"
-                aria-label="Text outline"
-                aria-haspopup="menu"
-                :aria-expanded="openMenu === 'outline'"
-                @click="toggleMenu('outline')"
-              >
-                <span class="outline-sample" :class="`outline-${textOutline}`" :style="{ color }">A</span>
-                <Icon name="chevron" class="chevron" />
-              </button>
-              <div v-if="openMenu === 'outline'" class="menu-pop" role="menu">
-                <span class="menu-label">Text outline</span>
-                <button
-                  v-for="o in OUTLINES"
-                  :key="o.id"
-                  class="menu-item"
-                  :class="{ active: textOutline === o.id }"
-                  role="menuitemradio"
-                  :aria-checked="textOutline === o.id"
-                  @click="pickOutline(o.id)"
-                >
-                  <span class="outline-sample" :class="`outline-${o.id}`" :style="{ color }">A</span>
-                  <span>{{ o.label }}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <span class="divider" />
-        <div class="tool-group">
-          <button class="tool" :disabled="!past.length" :title="`Undo (${modKey}Z)`" aria-label="Undo" @click="undo">
-            <Icon name="undo" />
-          </button>
-          <button class="tool" :disabled="!future.length" :title="`Redo (${modKey}⇧Z)`" aria-label="Redo" @click="redo">
-            <Icon name="redo" />
-          </button>
-          <button
-            v-if="selectedId != null"
-            class="tool"
-            title="Delete selected (Delete)"
-            aria-label="Delete selected"
-            @click="deleteSelected"
-          >
-            <Icon name="trash" />
-          </button>
-          <button
-            v-if="crop"
-            class="tool"
-            title="Remove the crop"
-            aria-label="Remove the crop"
-            @click="commit(shapes, null); pendingCrop = null"
-          >
-            <Icon name="cropOff" />
-          </button>
-          <button
-            v-if="shapes.length || crop"
-            class="tool"
-            title="Remove every annotation and the crop"
-            aria-label="Reset"
-            @click="clearAll"
-          >
-            <Icon name="reset" />
-          </button>
-        </div>
-      </div>
-
+    <div ref="toolbar" class="toolbar">
+      <!-- Beside the window instead, on macOS, while there's room for it there. -->
+      <ToolIsland v-if="!floating.tools" ref="toolIsland" :state="toolbarState" @action="onToolbarAction" />
     </div>
 
     <div ref="stage" class="stage" :style="{ paddingLeft: `${toolbarEdges.left + TOOLBAR_GAP}px`, paddingTop: `${toolbarEdges.top + TOOLBAR_GAP}px` }" @wheel="onWheel">
@@ -1501,36 +1450,10 @@ onBeforeUnmount(() => {
           />
         </template>
       </div>
-      <div v-if="image" class="zoom-controls">
-        <button title="Zoom out" @click="setZoom(zoom / 1.25)">−</button>
-        <!-- Blank while a new capture opens, so it never shows a zoom it is about to leave. -->
-        <span :style="{ visibility: opening ? 'hidden' : undefined }">{{ Math.round(zoom * 100) }}%</span>
-        <button title="Zoom in" @click="setZoom(zoom * 1.25)">+</button>
-        <!-- Fit never zooms past 1:1, so an image that fits shows as 1:1. -->
-        <button :class="{ primary: !opening && fitMode && zoom < 1 }" :title="`Fit (${modKey}0)`" @click="fitMode = true; fit()">Fit</button>
-        <button :class="{ primary: !opening && zoom === 1 }" title="Actual pixels" @click="setZoom(1)">1:1</button>
-        <span class="zoom-size" title="Image size in pixels, after any crop">{{ outputSize.width }} × {{ outputSize.height }}</span>
-      </div>
-      <FileMenu
-        v-if="image"
-        ref="fileMenu"
-        v-model:format="exportFormat"
-        :capture="capture"
-        :render="renderPng"
-        :ready="!!image"
-        @copy="copy()"
-      >
-        <FileBadge
-          :capture="capture"
-          :render="renderPng"
-          :ready="!!image"
-          :format="exportFormat"
-          :revision="revision"
-          :active="active"
-          :busy="!!editing"
-          @click="fileMenu?.toggle()"
-        />
-      </FileMenu>
+      <!-- Below the window instead, on macOS, while there's room for it there. -->
+      <ZoomBar v-if="image && !floating.zoom" :state="zoomState" @action="onZoomAction" />
+      <!-- Right of the window instead, on macOS, while there's room for it there. -->
+      <FilePanel v-if="image && !floating.file" ref="insideFile" :state="fileState" @action="onFileAction" />
     </div>
 
   </div>

@@ -82,6 +82,52 @@
   background: transparent;
 }
 
+/* A floating panel's window (the tools, the zoom bar) is clear but for the panel. */
+:root.panel-page,
+:root.panel-page body {
+  background: transparent;
+}
+
+.floating-panel {
+  width: max-content;
+}
+
+/* In its own window the zoom bar sits in the flow, not pinned in the stage's corner. */
+/*
+ * Pulled in by the clear room around the paper's outline (FileBadge's viewBox
+ * is 40 × 48, the outline 4.5–36.5 across and 1.5–46.5 down), so the paper
+ * sits exactly the window's padding from its edges, as the tools' border does.
+ */
+.floating-panel .file-corner {
+  position: static;
+  transform: none;
+  margin: calc(3.09rem * -1.5 / 48) calc(2.575rem * -3.5 / 40) calc(3.09rem * -1.5 / 48) calc(2.575rem * -4.5 / 40);
+}
+
+/*
+ * The floating icon's menu, in a window of its own: the menu hangs left of an
+ * empty anchor the icon's height, centered on it, just like beside the icon.
+ */
+.file-corner.file-menu-anchor {
+  position: relative;
+  right: auto;
+  top: auto;
+  transform: none;
+  width: 0;
+  height: 3.09rem;
+}
+
+/* Laid out to size the menu's window, but not shown until opened. */
+.menu-pop.concealed {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.floating-panel .zoom-controls {
+  position: static;
+  transform: none;
+}
+
 html,
 body,
 #app {
@@ -110,7 +156,9 @@ button {
   white-space: nowrap;
 }
 
-button:hover:not(:disabled) {
+button:hover:not(:disabled),
+/* `data-pointer-over`: hover in a floating panel, worked out by pointerHover.ts. Pair it with any :hover a panel uses. */
+button[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, currentColor 16%, transparent);
   border-color: color-mix(in srgb, currentColor 58%, transparent);
 }
@@ -126,7 +174,8 @@ button.primary {
   color: #fff;
 }
 
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+button.primary[data-pointer-over]:not(:disabled) {
   background: var(--accent-strong);
   border-color: transparent;
 }
@@ -512,16 +561,18 @@ button.link.open-folder {
   flex-direction: column;
 }
 
-/* The tools float over the stage in a column down the left, like the zoom
-   controls at the bottom. The rest of the bar lets clicks through. */
+/* The tools float over the stage in a column down the left, centered top
+   to bottom, like the zoom controls at the bottom. The rest of the bar lets
+   clicks through. A window too short for the column shows it from the top. */
 .toolbar {
   position: absolute;
   top: 0.6rem;
+  bottom: 0.6rem;
   left: 0.75rem;
   right: 0.75rem;
   z-index: 3;
   display: flex;
-  align-items: flex-start;
+  align-items: safe center;
   justify-content: space-between;
   gap: 0.5rem;
   pointer-events: none;
@@ -545,10 +596,7 @@ button.link.open-folder {
   gap: 0.15rem;
 }
 
-.toolbar .divider {
-  width: 1px;
-  height: 1.4rem;
-  margin: 0 0.3rem;
+.tool-island .divider {
   background: var(--border);
 }
 
@@ -593,7 +641,8 @@ button.link.open-folder {
 }
 
 .tool.active,
-.tool.active:hover:not(:disabled) {
+.tool.active:hover:not(:disabled),
+.tool.active[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   color: var(--accent-text);
@@ -638,7 +687,8 @@ button.link.open-folder {
   cursor: pointer;
 }
 
-.color-chip:hover {
+.color-chip:hover,
+.color-chip[data-pointer-over] {
   border-color: color-mix(in srgb, currentColor 58%, transparent);
 }
 
@@ -681,7 +731,7 @@ button.link.open-folder {
   padding-right: 0.2rem;
 }
 
-.toolbar .tool.menu-trigger svg.chevron {
+.tool-island .tool.menu-trigger svg.chevron {
   width: 0.7rem;
   height: 0.7rem;
   opacity: 0.7;
@@ -803,7 +853,8 @@ button.link.open-folder {
 }
 
 .menu-item.active,
-.menu-item.active:hover:not(:disabled) {
+.menu-item.active:hover:not(:disabled),
+.menu-item.active[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   border-color: transparent;
   color: var(--accent-text);
@@ -931,10 +982,13 @@ button.link.open-folder {
   touch-action: none;
 }
 
+/* Centered along the bottom of the stage. */
 .zoom-controls {
   position: absolute;
-  left: 0.75rem;
+  left: 50%;
   bottom: 0.75rem;
+  transform: translateX(-50%);
+  white-space: nowrap;
   display: flex;
   gap: 0.25rem;
   padding: 0.25rem;
@@ -972,10 +1026,13 @@ button.link.open-folder {
 /* ---- File icon and its menu ---- */
 
 /* Floats in the preview's lower-right corner, opposite the zoom controls. */
+/* Inside the editor, the file icon sits at its right edge, centered top to bottom like the tools on the left. */
 .file-corner {
   position: absolute;
-  right: 0.75rem;
-  bottom: 0.75rem;
+  /* Less the clear room right of the paper's outline (3.5 of the 40-wide viewBox), so it sits as far in as the tools do on the left. */
+  right: calc(0.75rem - 2.575rem * 3.5 / 40);
+  top: 50%;
+  transform: translateY(-50%);
   z-index: 2;
 }
 
@@ -1001,7 +1058,8 @@ button.link.open-folder {
   transition: transform 0.12s ease;
 }
 
-.file-badge.draggable:hover {
+.file-badge.draggable:hover,
+.file-badge.draggable[data-pointer-over] {
   transform: translateY(-1px) scale(1.05);
 }
 
@@ -1028,11 +1086,12 @@ button.link.open-folder {
 }
 
 /* The menu opens up and to the left of the icon, in the window's corner. */
+/* Beside the icon, toward the image, centered on it: the way the tools' menus open beside them. */
 .menu-pop.file-pop {
-  top: auto;
+  top: 50%;
   left: auto;
-  right: 0;
-  bottom: calc(100% + 6px);
+  right: calc(100% + 0.6rem);
+  transform: translateY(-50%);
   min-width: 14rem;
 }
 
@@ -1079,10 +1138,10 @@ button.link.open-folder {
 .menu-pop.format-pop::after {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: -1px;
+  bottom: -1px;
   left: 100%;
-  width: 0.7rem;
+  width: calc(0.65rem + 2px);
 }
 
 .format-chip {
@@ -2034,11 +2093,11 @@ button.tab-tool.update:hover:not(:disabled) {
 }
 
 /* Every tool is one height, so rows in the tool column line up. */
-.toolbar {
+.tool-island {
   --tool-height: 1.95rem;
 }
 
-.toolbar .tool {
+.tool-island .tool {
   height: var(--tool-height);
 }
 

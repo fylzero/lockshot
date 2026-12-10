@@ -3,6 +3,7 @@ import { api, errorMessage } from "./api";
 import { themePreference } from "./theme";
 import type { CaptureReady, ExportFormat, OsName, Settings, SystemShortcut } from "./types";
 import { formatFilename } from "./filename";
+import type { Floating } from "./toolbar";
 import { systemClashes } from "./hotkeys";
 
 export const settings = ref<Settings | null>(null);
@@ -72,6 +73,9 @@ if (typeof window !== "undefined") {
 
 /** A capture open in an editor tab, with the file name it was given. */
 export type CaptureDoc = CaptureReady & { name: string; takenAt: Date };
+
+/** Which of the editor's panels float in windows beside it (macOS, set by Rust) instead of sitting inside. */
+export const floating = ref<Floating>({ tools: false, zoom: false, file: false });
 
 /** Every open capture, in tab order. Each gets its own Editor tab. */
 export const captures = ref<CaptureDoc[]>([]);

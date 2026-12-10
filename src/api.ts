@@ -11,6 +11,7 @@ import type {
   SaveToast,
   SystemShortcut,
 } from "./types";
+import type { Floating } from "./toolbar";
 
 export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
@@ -62,6 +63,8 @@ export const api = {
     invoke<SystemShortcut[]>("set_system_screenshot_shortcuts", { ids, enabled }),
   takePendingRoute: () => invoke<string | null>("take_pending_route"),
   hideMain: () => invoke<void>("hide_main"),
+  /** The editor is (or isn't) showing a capture; says which of its panels float beside the window. */
+  toolbarWant: (want: boolean) => invoke<Floating>("toolbar_want", { want }),
   toastPending: () => invoke<SaveToast | null>("toast_pending"),
   toastDismiss: (id: string) => invoke<void>("toast_dismiss", { id }),
   toastEdit: (id: string) => invoke<void>("toast_edit", { id }),

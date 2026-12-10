@@ -5,7 +5,11 @@
   "windows": [
     "main",
     "overlay-*",
-    "toast"
+    "toast",
+    "toolbar",
+    "zoombar",
+    "filebar",
+    "filemenu"
   ],
   "permissions": [
     "core:default",

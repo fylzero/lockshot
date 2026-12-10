@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import { showToast, type CaptureDoc } from "../store";
+import { showToast } from "../store";
 import { FORMAT_INFO } from "../formats";
 import { isMac } from "../platform";
-import type { ExportFormat } from "../types";
+import type { FileState } from "../toolbar";
 
 /*
  * The draggable file icon in the corner of the editor's preview: drag it out
@@ -12,21 +12,15 @@ import type { ExportFormat } from "../types";
  * tab and in the format picked in its menu. A click, a press that never
  * becomes a drag, opens that menu.
  */
-const props = defineProps<{
-  capture: CaptureDoc;
-  render: () => Promise<Uint8Array>;
-  ready: boolean;
-  format: ExportFormat;
-  /** Bumped on every edit to the image. */
-  revision: number;
-  /** The editor is the visible tab. */
-  active: boolean;
-  /** A text box is being typed in; rendering would end that. */
-  busy: boolean;
+const props = defineProps<{ state: FileState }>();
+const emit = defineEmits<{
+  click: [];
+  /** Ask the editor to write the image for drag press `id`; the drag waits for it at the drop. */
+  write: [id: string];
 }>();
-const emit = defineEmits<{ click: [] }>();
 
-const info = computed(() => FORMAT_INFO[props.format]);
+const s = computed(() => props.state);
+const info = computed(() => FORMAT_INFO[s.value.format]);
 
 const DRAG_THRESHOLD = 3;
 /**
@@ -45,31 +39,24 @@ const dragging = ref(false);
  * takes a second or two to write.
  */
 let prepared: { key: string; id: string } | null = null;
-const preparedKey = () => `${props.revision}|${props.format}|${props.capture.name}`;
+const preparedKey = () => `${s.value.revision}|${s.value.format}|${s.value.name}`;
 
+/* The editor renders and writes it (the icon may be in a window of its own); a failure shows there. */
 function writeFile(): string {
-  const id = `${Date.now()}-${++files}`;
-  const options = { id, format: props.format, name: props.capture.name };
-  const entry = { key: preparedKey(), id };
-  prepared = entry;
-  props
-    .render()
-    .then((png) => api.dragFile(png, options))
-    .catch((err) => {
-      if (prepared === entry) prepared = null;
-      if (press) showToast(errorMessage(err), "error");
-    });
+  const id = `${Date.now()}-${++files}-${Math.random().toString(36).slice(2, 8)}`;
+  prepared = { key: preparedKey(), id };
+  emit("write", id);
   return id;
 }
 
 function prepare() {
-  if (!props.ready || !props.active || props.busy || prepared?.key === preparedKey()) return;
+  if (!s.value.ready || !s.value.active || s.value.typing || prepared?.key === preparedKey()) return;
   writeFile();
 }
 
 let idle: ReturnType<typeof setTimeout> | undefined;
 watch(
-  () => [props.revision, props.format, props.capture.name, props.ready, props.active, props.busy],
+  () => [s.value.revision, s.value.format, s.value.name, s.value.ready, s.value.active, s.value.typing],
   () => {
     clearTimeout(idle);
     idle = setTimeout(prepare, 800);
@@ -79,7 +66,7 @@ watch(
 onBeforeUnmount(() => clearTimeout(idle));
 
 async function onBadgeDown(event: PointerEvent) {
-  if (event.button !== 0 || !props.ready || press || dragging.value) return;
+  if (event.button !== 0 || !s.value.ready || press || dragging.value) return;
   event.preventDefault();
   const current: Press = { x: event.clientX, y: event.clientY, moved: false, ready: false };
   press = current;
@@ -89,7 +76,7 @@ async function onBadgeDown(event: PointerEvent) {
   /* Use the file written ahead if it is still current, else write it now. */
   const id = prepared?.key === preparedKey() ? prepared.id : writeFile();
   try {
-    const status = await api.armDrag({ id, format: props.format, name: props.capture.name });
+    const status = await api.armDrag({ id, format: s.value.format, name: s.value.name });
     /* macOS: the button came up before the mouse moved far enough to drag. */
     if (status === "released") emit("click");
     if (status !== "ready") return endPress();
@@ -146,10 +133,13 @@ async function startDrag() {
  */
 const badge = ref<HTMLElement | null>(null);
 let reported = "";
+/* A floating panel's window takes every first click anyway, so only the editor reports. */
+const inPanel = document.documentElement.classList.contains("panel-page");
 function reportHandle() {
+  if (inPanel) return;
   const el = badge.value;
   let rect: [number, number, number, number] | null = null;
-  if (el && props.ready && props.active && !props.busy) {
+  if (el && s.value.ready && s.value.active && !s.value.typing) {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) rect = [r.left, r.top, r.width, r.height];
   }
@@ -166,7 +156,7 @@ onMounted(() => {
   if (badge.value?.offsetParent) observer.observe(badge.value.offsetParent);
   reportHandle();
 });
-watch(() => [props.ready, props.active, props.busy], reportHandle, { flush: "post" });
+watch(() => [s.value.ready, s.value.active, s.value.typing], reportHandle, { flush: "post" });
 onBeforeUnmount(() => {
   window.removeEventListener("blur", reportHandle);
   window.removeEventListener("resize", reportHandle);
@@ -175,8 +165,8 @@ onBeforeUnmount(() => {
 });
 
 const badgeTitle = computed(() =>
-  props.ready
-    ? `Click to save, copy or change the format. Drag to drop ${props.capture.name}.${props.format} anywhere: the Desktop, a folder, a browser, a chat…`
+  s.value.ready
+    ? `Click to save, copy or change the format. Drag to drop ${s.value.name}.${s.value.format} anywhere: the Desktop, a folder, a browser, a chat…`
     : info.value.note,
 );
 </script>
@@ -185,10 +175,10 @@ const badgeTitle = computed(() =>
   <div
     ref="badge"
     class="file-badge"
-    :class="{ draggable: ready, dragging }"
+    :class="{ draggable: state.ready, dragging }"
     :title="badgeTitle"
     role="button"
-    :aria-label="`${capture.name}.${format}: click for file options, or drag out`"
+    :aria-label="`${state.name}.${state.format}: click for file options, or drag out`"
     @pointerenter="prepare"
     @pointerdown="onBadgeDown"
     @dragstart.prevent

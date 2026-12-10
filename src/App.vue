@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import TabBar from "./components/TabBar.vue";
@@ -18,7 +18,9 @@ import {
   settings,
   showToast,
   toast,
+  floating,
 } from "./store";
+import { PANEL_FLOATING, type Floating } from "./toolbar";
 import { toastLayerClass } from "./toastPosition";
 import type { CaptureReady, Settings } from "./types";
 
@@ -27,6 +29,20 @@ const route = useRoute();
 const EditorView = defineAsyncComponent(() => import("./views/EditorView.vue"));
 
 const { active: activeTab, close: closeTab } = useTabs(router, route);
+
+/* On macOS the editor's tools and zoom bar float beside the window while a capture is showing and there's room. */
+if (isMac) {
+  watch(
+    () => activeTab.value.startsWith("editor:"),
+    (editing) => {
+      void api
+        .toolbarWant(editing)
+        .then((next) => (floating.value = next))
+        .catch(() => {});
+    },
+    { immediate: true },
+  );
+}
 
 /**
  * ⌘W / Ctrl+W: close the active tab, working back toward Home; on Home, hide
@@ -112,6 +128,9 @@ onMounted(async () => {
     /* Save Without Editing toggled from the tray menu. */
     await listen<Settings>("settings-changed", (event) => {
       if (settings.value) settings.value = { ...event.payload, hotkeys: settings.value.hotkeys };
+    }),
+    await listen<Floating>(PANEL_FLOATING, (event) => {
+      floating.value = event.payload;
     }),
     await listen("check-for-updates", () => void checkForUpdatesNow()),
     await listen("close-tab-or-window", () => closeActiveTabOrWindow()),
