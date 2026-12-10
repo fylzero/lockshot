@@ -10,6 +10,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     version: "1.8.1",
     date: "December 10, 2026",
     notes: [
+      "Color, size, and text outline stay in place in the toolbar instead of hiding and shifting the column—text outline is disabled when not using or editing text, and all three are disabled while cropping.",
       "The pixelate tool now pixelates text and other annotations drawn underneath it, instead of sampling only the original screenshot.",
       "On macOS, the floating toolbar, zoom bar, and their menus now fade their drop shadows out smoothly instead of clipping them into a visible box on light backgrounds.",
     ],

@@ -32,6 +32,8 @@ const s = computed(() => props.state);
 const currentShapeTool = computed(() => SHAPE_TOOLS.find((t) => t.id === s.value.shapeTool)!);
 const currentRedact = computed(() => REDACT_MODES.find((m) => m.id === s.value.redactMode)!);
 const outlineLabel = computed(() => OUTLINES.find((o) => o.id === s.value.textOutline)!.label);
+const styleDisabled = computed(() => s.value.tool === "crop");
+const outlineDisabled = computed(() => styleDisabled.value || !s.value.canOutline);
 
 function closeOnOutside(event: PointerEvent) {
   const target = event.target as HTMLElement | null;
@@ -64,6 +66,10 @@ watch(
   () => props.state.closeMenus,
   () => setMenu(null),
 );
+watch([styleDisabled, outlineDisabled], ([noStyle, noOutline]) => {
+  if (noStyle && (openMenu.value === "color" || openMenu.value === "size")) setMenu(null);
+  if (noOutline && openMenu.value === "outline") setMenu(null);
+});
 onBeforeUnmount(() => setMenu(null));
 
 function act(action: ToolbarAction, close = true) {
@@ -192,104 +198,106 @@ defineExpose({ root });
       </template>
     </div>
 
-    <template v-if="s.tool !== 'crop'">
-      <span class="divider" />
-      <div class="tool-group">
-        <div class="tool-menu" data-menu="color">
+    <!-- Style controls stay in place (disabled when not applicable) so the column never changes size. -->
+    <span class="divider" />
+    <div class="tool-group">
+      <div class="tool-menu" data-menu="color">
+        <button
+          class="tool menu-trigger"
+          :class="{ open: openMenu === 'color' }"
+          :disabled="styleDisabled"
+          :title="`Color ${s.color}`"
+          aria-label="Color"
+          aria-haspopup="menu"
+          :aria-expanded="openMenu === 'color'"
+          @click="toggleMenu('color')"
+        >
+          <span class="swatch-dot" :style="{ background: s.color }" />
+          <Icon name="chevron" class="chevron" />
+        </button>
+        <div v-if="openMenu === 'color'" class="menu-pop swatch-grid" role="menu">
           <button
-            class="tool menu-trigger"
-            :class="{ open: openMenu === 'color' }"
-            :title="`Color ${s.color}`"
-            aria-label="Color"
-            aria-haspopup="menu"
-            :aria-expanded="openMenu === 'color'"
-            @click="toggleMenu('color')"
-          >
-            <span class="swatch-dot" :style="{ background: s.color }" />
-            <Icon name="chevron" class="chevron" />
-          </button>
-          <div v-if="openMenu === 'color'" class="menu-pop swatch-grid" role="menu">
-            <button
-              v-for="c in COLORS"
-              :key="c"
-              class="swatch"
-              :class="{ active: s.color === c }"
-              :style="{ background: c }"
-              :title="c"
-              :aria-label="`Color ${c}`"
-              @click="pickColor(c)"
-            />
-            <label class="swatch swatch-custom" :class="{ active: !COLORS.includes(s.color) }" title="Custom color">
-              <input type="color" :value="s.color" @input="pickColor(($event.target as HTMLInputElement).value, false)" />
-            </label>
-          </div>
-        </div>
-
-        <div class="tool-menu" data-menu="size">
-          <button
-            class="tool menu-trigger"
-            :class="{ open: openMenu === 'size' }"
-            :title="`Size: ${SIZES[s.sizeIndex].label}`"
-            aria-label="Size"
-            aria-haspopup="menu"
-            :aria-expanded="openMenu === 'size'"
-            @click="toggleMenu('size')"
-          >
-            <span class="size-slot">
-              <span class="size-dot" :style="{ width: `${4 + s.sizeIndex * 2.5}px`, height: `${4 + s.sizeIndex * 2.5}px` }" />
-            </span>
-            <Icon name="chevron" class="chevron" />
-          </button>
-          <div v-if="openMenu === 'size'" class="menu-pop" role="menu">
-            <button
-              v-for="(size, i) in SIZES"
-              :key="size.label"
-              class="menu-item"
-              :class="{ active: s.sizeIndex === i }"
-              role="menuitemradio"
-              :aria-checked="s.sizeIndex === i"
-              @click="pickSize(i)"
-            >
-              <span class="size-slot">
-                <span class="size-dot" :style="{ width: `${4 + i * 2.5}px`, height: `${4 + i * 2.5}px` }" />
-              </span>
-              <span>{{ size.label }}</span>
-              <kbd>{{ i + 1 }}</kbd>
-            </button>
-          </div>
-        </div>
-
-        <div v-if="s.showOutline" class="tool-menu" data-menu="outline">
-          <button
-            class="tool menu-trigger"
-            :class="{ open: openMenu === 'outline' }"
-            :title="`Text outline: ${outlineLabel}`"
-            aria-label="Text outline"
-            aria-haspopup="menu"
-            :aria-expanded="openMenu === 'outline'"
-            @click="toggleMenu('outline')"
-          >
-            <span class="outline-sample" :class="`outline-${s.textOutline}`" :style="{ color: s.color }">A</span>
-            <Icon name="chevron" class="chevron" />
-          </button>
-          <div v-if="openMenu === 'outline'" class="menu-pop" role="menu">
-            <span class="menu-label">Text outline</span>
-            <button
-              v-for="o in OUTLINES"
-              :key="o.id"
-              class="menu-item"
-              :class="{ active: s.textOutline === o.id }"
-              role="menuitemradio"
-              :aria-checked="s.textOutline === o.id"
-              @click="pickOutline(o.id)"
-            >
-              <span class="outline-sample" :class="`outline-${o.id}`" :style="{ color: s.color }">A</span>
-              <span>{{ o.label }}</span>
-            </button>
-          </div>
+            v-for="c in COLORS"
+            :key="c"
+            class="swatch"
+            :class="{ active: s.color === c }"
+            :style="{ background: c }"
+            :title="c"
+            :aria-label="`Color ${c}`"
+            @click="pickColor(c)"
+          />
+          <label class="swatch swatch-custom" :class="{ active: !COLORS.includes(s.color) }" title="Custom color">
+            <input type="color" :value="s.color" @input="pickColor(($event.target as HTMLInputElement).value, false)" />
+          </label>
         </div>
       </div>
-    </template>
+
+      <div class="tool-menu" data-menu="size">
+        <button
+          class="tool menu-trigger"
+          :class="{ open: openMenu === 'size' }"
+          :disabled="styleDisabled"
+          :title="`Size: ${SIZES[s.sizeIndex].label}`"
+          aria-label="Size"
+          aria-haspopup="menu"
+          :aria-expanded="openMenu === 'size'"
+          @click="toggleMenu('size')"
+        >
+          <span class="size-slot">
+            <span class="size-dot" :style="{ width: `${4 + s.sizeIndex * 2.5}px`, height: `${4 + s.sizeIndex * 2.5}px` }" />
+          </span>
+          <Icon name="chevron" class="chevron" />
+        </button>
+        <div v-if="openMenu === 'size'" class="menu-pop" role="menu">
+          <button
+            v-for="(size, i) in SIZES"
+            :key="size.label"
+            class="menu-item"
+            :class="{ active: s.sizeIndex === i }"
+            role="menuitemradio"
+            :aria-checked="s.sizeIndex === i"
+            @click="pickSize(i)"
+          >
+            <span class="size-slot">
+              <span class="size-dot" :style="{ width: `${4 + i * 2.5}px`, height: `${4 + i * 2.5}px` }" />
+            </span>
+            <span>{{ size.label }}</span>
+            <kbd>{{ i + 1 }}</kbd>
+          </button>
+        </div>
+      </div>
+
+      <div class="tool-menu" data-menu="outline">
+        <button
+          class="tool menu-trigger"
+          :class="{ open: openMenu === 'outline' }"
+          :disabled="outlineDisabled"
+          :title="`Text outline: ${outlineLabel}`"
+          aria-label="Text outline"
+          aria-haspopup="menu"
+          :aria-expanded="openMenu === 'outline'"
+          @click="toggleMenu('outline')"
+        >
+          <span class="outline-sample" :class="`outline-${s.textOutline}`" :style="{ color: s.color }">A</span>
+          <Icon name="chevron" class="chevron" />
+        </button>
+        <div v-if="openMenu === 'outline'" class="menu-pop" role="menu">
+          <span class="menu-label">Text outline</span>
+          <button
+            v-for="o in OUTLINES"
+            :key="o.id"
+            class="menu-item"
+            :class="{ active: s.textOutline === o.id }"
+            role="menuitemradio"
+            :aria-checked="s.textOutline === o.id"
+            @click="pickOutline(o.id)"
+          >
+            <span class="outline-sample" :class="`outline-${o.id}`" :style="{ color: s.color }">A</span>
+            <span>{{ o.label }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <span class="divider" />
     <div class="tool-group">

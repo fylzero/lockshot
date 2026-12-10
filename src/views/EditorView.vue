@@ -144,7 +144,7 @@ const outputSize = computed(() => {
   return r ? { width: Math.round(r.w), height: Math.round(r.h) } : { width: width.value, height: height.value };
 });
 const selectedShape = computed(() => shapes.value.find((s) => s.id === selectedId.value) ?? null);
-const showOutline = computed(
+const canOutline = computed(
   () => tool.value === "text" || !!editing.value || selectedShape.value?.kind === "text",
 );
 
@@ -1105,7 +1105,7 @@ const toolbarState = computed<ToolbarState>(() => ({
   sizeIndex: sizeIndex.value,
   textOutline: textOutline.value,
   redactMode: redactMode.value,
-  showOutline: showOutline.value,
+  canOutline: canOutline.value,
   canUndo: past.value.length > 0,
   canRedo: future.value.length > 0,
   canReset: shapes.value.length > 0 || !!crop.value,

@@ -53,7 +53,7 @@ export interface ToolbarState {
   sizeIndex: number;
   textOutline: TextOutline;
   redactMode: RedactMode;
-  showOutline: boolean;
+  canOutline: boolean;
   canUndo: boolean;
   canRedo: boolean;
   canReset: boolean;
