@@ -512,9 +512,8 @@ button.link.open-folder {
   flex-direction: column;
 }
 
-/* Two islands float over the stage, like the zoom controls at the bottom:
-   the tools in a column down the left, the file name and Save along the top
-   right. The space between them lets clicks through to the stage. */
+/* The tools float over the stage in a column down the left, like the zoom
+   controls at the bottom. The rest of the bar lets clicks through. */
 .toolbar {
   position: absolute;
   top: 0.6rem;
@@ -528,8 +527,7 @@ button.link.open-folder {
   pointer-events: none;
 }
 
-.tool-island,
-.toolbar .export-bar {
+.tool-island {
   display: flex;
   align-items: center;
   gap: 0.35rem;
@@ -860,8 +858,7 @@ button.link.open-folder {
  */
 .see-through .canvas-wrap,
 .see-through .zoom-controls,
-.see-through .tool-island,
-.see-through .toolbar .export-bar {
+.see-through .tool-island {
   box-shadow: none;
 }
 
@@ -972,24 +969,18 @@ button.link.open-folder {
   white-space: nowrap;
 }
 
-/* ---- Export bar ---- */
-
-/* The file name, format and Copy / Save As / Save, at the right end of the
-   editor toolbar. On a narrow window it wraps onto its own row. */
-.export-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-left: auto;
-  min-width: 0;
-}
+/* ---- File icon and its menu ---- */
 
 /* Floats in the preview's lower-right corner, opposite the zoom controls. */
-.file-badge {
+.file-corner {
   position: absolute;
   right: 0.75rem;
   bottom: 0.75rem;
   z-index: 2;
+}
+
+.file-badge {
+  position: relative;
   width: 2.575rem;
   height: 3.09rem;
 }
@@ -1036,85 +1027,62 @@ button.link.open-folder {
   letter-spacing: 0.04em;
 }
 
-.export-fields {
-  /* Sized to show a full default file name; shrinks on narrow windows. */
-  flex: 0 1 auto;
-  width: 25rem;
-  min-width: 10rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+/* The menu opens up and to the left of the icon, in the window's corner. */
+.menu-pop.file-pop {
+  top: auto;
+  left: auto;
+  right: 0;
+  bottom: calc(100% + 6px);
+  min-width: 14rem;
 }
 
-.export-name {
-  display: flex;
-  align-items: stretch;
-  min-width: 0;
+.menu-divider {
+  height: 1px;
+  margin: 0.2rem 0.3rem;
+  background: var(--border);
 }
 
-.export-name input {
-  flex: 1;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-  font-family: var(--font-code);
-  font-size: 0.9rem;
-}
-
-/* The focus outline is drawn outside the field, so lift the focused one
-   above its neighbour or the shared edge hides that side of the outline. */
-.export-name input:focus {
+/* Format, with the formats in a submenu opening to the left of the menu. */
+.submenu {
   position: relative;
-  z-index: 1;
 }
 
-/* The format picker: joined to the name field, opening a menu like the
-   toolbar's, with each format's colored tag and what it's good for. */
-.format-menu {
-  position: relative;
-  display: flex;
-}
-
-.format-trigger {
-  gap: 0.3rem;
-  padding: 0 0.45rem 0 0.6rem;
-  border-left: 0;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  font-family: var(--font-code);
-  font-size: 0.82rem;
-  color: var(--text-soft);
-}
-
-/* It has no left border (it shares the name field's), so hovering only
-   tints it, and open or focused it gets the same accent outline as the
-   name field, which draws all four sides. */
-.format-trigger:hover:not(:disabled) {
-  border-color: var(--border);
-  border-left: 0;
-}
-
-.format-trigger.open,
-.format-trigger:focus-visible {
-  outline: 1px solid var(--accent);
-  position: relative;
-  z-index: 1;
-}
-
-.format-trigger.open {
+.menu-item.open {
   background: var(--bg-hover);
 }
 
-.format-trigger .chevron {
-  width: 0.7rem;
-  height: 0.7rem;
-  opacity: 0.7;
+.submenu-value {
+  margin-left: auto;
+  font-family: var(--font-code);
+  font-size: 0.78rem;
+  color: var(--text-faint);
 }
 
-/* It sits near the right edge of the window, so the menu opens leftward. */
+.menu-item svg.submenu-chevron {
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-left: -0.2rem;
+  opacity: 0.7;
+  transform: rotate(90deg);
+}
+
+/* Just clear of the menu, its bottom row level with the Format row. */
 .menu-pop.format-pop {
+  top: auto;
   left: auto;
-  right: 0;
+  right: calc(100% + 0.65rem);
+  bottom: -0.3rem;
   min-width: 15.5rem;
+}
+
+/* An invisible bridge over the gap, so the pointer never leaves the submenu on the way. */
+.menu-pop.format-pop::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 0.7rem;
 }
 
 .format-chip {
@@ -1135,18 +1103,6 @@ button.link.open-folder {
 
 .menu-item:disabled .format-chip {
   opacity: 0.4;
-}
-
-.export-actions {
-  position: relative;
-  display: flex;
-  flex-shrink: 0;
-}
-
-.menu-pop.actions-pop {
-  left: auto;
-  right: 0;
-  min-width: 13rem;
 }
 
 /* ---- Settings ---- */
@@ -2077,38 +2033,6 @@ button.tab-tool.update:hover:not(:disabled) {
   background: color-mix(in srgb, var(--good) 12%, transparent);
 }
 
-/* Everything in the export bar matches the toolbar's tool buttons in height. */
-.export-bar {
-  --export-row: var(--tool-height, 2rem);
-}
-
-.export-bar .export-name input,
-.export-bar .export-name .format-trigger,
-.export-bar .export-actions > button {
-  height: var(--export-row);
-  box-sizing: border-box;
-}
-
-.export-bar .export-name input {
-  font-size: 0.82rem;
-}
-
-/* The ⋮ button that opens Save, Save As and Copy: square, like the tools. */
-.export-bar .export-actions > button.icon-only {
-  width: var(--export-row);
-  padding: 0;
-  justify-content: center;
-}
-
-.export-bar .export-actions > button.icon-only svg {
-  width: 1.1rem;
-  height: 1.1rem;
-}
-
-.export-bar .export-actions > button.open {
-  background: var(--bg-hover);
-}
-
 /* Every tool is one height, so rows in the tool column line up. */
 .toolbar {
   --tool-height: 1.95rem;
@@ -2313,4 +2237,30 @@ button.tab-tool.update:hover:not(:disabled) {
 
 .tab-list[data-tab-overflow][data-more-left] {
   --fade-start: 42px;
+}
+
+/* Renaming a capture in its tab: the field grows with the name, in the tab's own type. */
+.tab-title.tab-rename {
+  display: inline-grid;
+  /* Outset by the field's padding and border, so the name stays put and the tab keeps its height. */
+  margin: calc(-0.1rem - 1px) calc(-0.3rem - 1px);
+}
+
+.tab-title.tab-rename::after {
+  content: attr(data-value) " ";
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid transparent;
+}
+
+.tab-title.tab-rename input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 4rem;
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  font-weight: inherit;
+  color: var(--text);
 }

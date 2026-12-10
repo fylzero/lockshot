@@ -3,12 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
 import { showToast, type CaptureDoc } from "../store";
 import { FORMAT_INFO } from "../formats";
+import { isMac } from "../platform";
 import type { ExportFormat } from "../types";
 
 /*
  * The draggable file icon in the corner of the editor's preview: drag it out
- * to drop the image as a real file (like Skitch's drag handle), named and
- * formatted as set in the toolbar's export controls.
+ * to drop the image as a real file (like Skitch's drag handle), named as its
+ * tab and in the format picked in its menu. A click, a press that never
+ * becomes a drag, opens that menu.
  */
 const props = defineProps<{
   capture: CaptureDoc;
@@ -22,6 +24,7 @@ const props = defineProps<{
   /** A text box is being typed in; rendering would end that. */
   busy: boolean;
 }>();
+const emit = defineEmits<{ click: [] }>();
 
 const info = computed(() => FORMAT_INFO[props.format]);
 
@@ -81,12 +84,14 @@ async function onBadgeDown(event: PointerEvent) {
   const current: Press = { x: event.clientX, y: event.clientY, moved: false, ready: false };
   press = current;
   window.addEventListener("pointermove", onBadgeMove);
-  window.addEventListener("pointerup", endPress);
+  window.addEventListener("pointerup", onBadgeUp);
   window.addEventListener("blur", endPress);
   /* Use the file written ahead if it is still current, else write it now. */
   const id = prepared?.key === preparedKey() ? prepared.id : writeFile();
   try {
     const status = await api.armDrag({ id, format: props.format, name: props.capture.name });
+    /* macOS: the button came up before the mouse moved far enough to drag. */
+    if (status === "released") emit("click");
     if (status !== "ready") return endPress();
     /* Windows and Linux: start once the mouse moves, or now if it already has. */
     current.ready = true;
@@ -97,10 +102,20 @@ async function onBadgeDown(event: PointerEvent) {
   }
 }
 
+/*
+ * Windows and Linux: a press that ends where it began is a click. macOS
+ * reports that through armDrag instead, as only AppKit knows whether the
+ * press became a drag; a drag hands the page its missed mouse-up late.
+ */
+function onBadgeUp() {
+  if (!isMac && press && !press.moved) emit("click");
+  endPress();
+}
+
 function endPress() {
   press = null;
   window.removeEventListener("pointermove", onBadgeMove);
-  window.removeEventListener("pointerup", endPress);
+  window.removeEventListener("pointerup", onBadgeUp);
   window.removeEventListener("blur", endPress);
 }
 
@@ -161,7 +176,7 @@ onBeforeUnmount(() => {
 
 const badgeTitle = computed(() =>
   props.ready
-    ? `Drag to drop ${props.capture.name}.${props.format} anywhere: the Desktop, a folder, a browser, a chat…`
+    ? `Click to save, copy or change the format. Drag to drop ${props.capture.name}.${props.format} anywhere: the Desktop, a folder, a browser, a chat…`
     : info.value.note,
 );
 </script>
@@ -173,7 +188,7 @@ const badgeTitle = computed(() =>
     :class="{ draggable: ready, dragging }"
     :title="badgeTitle"
     role="button"
-    :aria-label="`Drag out as ${capture.name}.${format}`"
+    :aria-label="`${capture.name}.${format}: click for file options, or drag out`"
     @pointerenter="prepare"
     @pointerdown="onBadgeDown"
     @dragstart.prevent

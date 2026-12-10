@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { writeImage } from "@tauri-apps/plugin-clipboard-manager";
 import Icon from "../components/Icon.vue";
-import ExportBar from "../components/ExportBar.vue";
+import FileMenu from "../components/FileMenu.vue";
 import FileBadge from "../components/FileBadge.vue";
 import type { ExportFormat } from "../types";
 import {
@@ -204,13 +204,13 @@ const opening = ref(false);
 /** The stage's padding on both sides, which fit() also leaves clear. */
 const STAGE_PAD = 48;
 /*
- * The toolbars float over the stage: the tools in a column down the left, the
- * export controls along the top right. The image keeps this far clear of them.
+ * The tool column floats over the stage down the left. The image keeps this
+ * far clear of it.
  */
 const TOOLBAR_GAP = 12;
 const toolbar = ref<HTMLDivElement | null>(null);
 const toolIsland = ref<HTMLDivElement | null>(null);
-/** Where the tool column ends on the left and the export bar at the top, in CSS pixels. */
+/** Where the tool column ends on the left, and where the stage's top edge is, in CSS pixels. */
 const toolbarEdges = ref({ left: 0, top: 0 });
 /** How much more room the left and top of the stage take than the other sides. */
 const extraLeft = () => toolbarEdges.value.left + TOOLBAR_GAP - STAGE_PAD / 2;
@@ -219,11 +219,11 @@ const extraTop = () => toolbarEdges.value.top + TOOLBAR_GAP - STAGE_PAD / 2;
 function measureToolbars() {
   const bar = toolbar.value;
   const island = toolIsland.value;
-  const exportBar = bar?.querySelector<HTMLElement>(".export-bar");
-  if (!bar || !island || !exportBar) return;
+  if (!bar || !island) return;
   toolbarEdges.value = {
     left: bar.offsetLeft + island.offsetLeft + island.offsetWidth,
-    top: bar.offsetTop + exportBar.offsetTop + exportBar.offsetHeight,
+    /* Nothing sits along the top now: the usual padding, as on the other sides. */
+    top: STAGE_PAD / 2 - TOOLBAR_GAP,
   };
 }
 
@@ -1122,8 +1122,8 @@ async function copy(quiet = false) {
   }
 }
 
-const exportBar = ref<InstanceType<typeof ExportBar> | null>(null);
-/** Picked in the toolbar's export controls; the file icon in the preview drags out in it. */
+const fileMenu = ref<InstanceType<typeof FileMenu> | null>(null);
+/** Picked in the file icon's menu; the icon drags out in it. */
 const exportFormat = ref<ExportFormat>(settings.value?.format ?? "png");
 /** Bumped on every edit, so the file icon knows when to write its file again. */
 const revision = ref(0);
@@ -1151,7 +1151,7 @@ function onKeyDown(event: KeyboardEvent) {
     void copy();
   } else if (mod && key === "s") {
     event.preventDefault();
-    event.shiftKey ? exportBar.value?.saveAs() : exportBar.value?.save();
+    event.shiftKey ? fileMenu.value?.saveAs() : fileMenu.value?.save();
   } else if (mod && (key === "=" || key === "+")) {
     event.preventDefault();
     setZoom(zoom.value * 1.25);
@@ -1214,8 +1214,6 @@ onMounted(() => {
   });
   if (stage.value) resizeObserver.observe(stage.value);
   if (toolIsland.value) resizeObserver.observe(toolIsland.value);
-  const exportEl = toolbar.value?.querySelector(".export-bar");
-  if (exportEl) resizeObserver.observe(exportEl);
 });
 
 watch(stage, (el, old) => {
@@ -1454,7 +1452,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <ExportBar ref="exportBar" v-model:format="exportFormat" :capture="capture" :render="renderPng" :ready="!!image" @copy="copy()" />
     </div>
 
     <div ref="stage" class="stage" :style="{ paddingLeft: `${toolbarEdges.left + TOOLBAR_GAP}px`, paddingTop: `${toolbarEdges.top + TOOLBAR_GAP}px` }" @wheel="onWheel">
@@ -1514,16 +1511,26 @@ onBeforeUnmount(() => {
         <button :class="{ primary: !opening && zoom === 1 }" title="Actual pixels" @click="setZoom(1)">1:1</button>
         <span class="zoom-size" title="Image size in pixels, after any crop">{{ outputSize.width }} × {{ outputSize.height }}</span>
       </div>
-      <FileBadge
+      <FileMenu
         v-if="image"
+        ref="fileMenu"
+        v-model:format="exportFormat"
         :capture="capture"
         :render="renderPng"
         :ready="!!image"
-        :format="exportFormat"
-        :revision="revision"
-        :active="active"
-        :busy="!!editing"
-      />
+        @copy="copy()"
+      >
+        <FileBadge
+          :capture="capture"
+          :render="renderPng"
+          :ready="!!image"
+          :format="exportFormat"
+          :revision="revision"
+          :active="active"
+          :busy="!!editing"
+          @click="fileMenu?.toggle()"
+        />
+      </FileMenu>
     </div>
 
   </div>

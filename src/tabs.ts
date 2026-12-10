@@ -45,8 +45,8 @@ export function useTabs(router: Router, route: RouteLocationNormalizedLoaded) {
 
   const active = computed(() => tabFor(route.path));
   const tabs = computed(() => [
-    ...captures.value.map((c) => ({ id: editorTabId(c.id), title: c.name, kind: "editor" as const })),
-    ...open.value.map((id) => ({ id: id as TabId, title: UTILITY[id].title, kind: id })),
+    ...captures.value.map((c) => ({ id: editorTabId(c.id), title: c.name, kind: "editor" as const, capture: c })),
+    ...open.value.map((id) => ({ id: id as TabId, title: UTILITY[id].title, kind: id, capture: null })),
   ]);
 
   function activate(id: TabId) {

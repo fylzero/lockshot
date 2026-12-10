@@ -8,6 +8,11 @@ import { ALL_FORMATS, FORMAT_INFO } from "../formats";
 import { fileManagerName, modKey } from "../platform";
 import type { ExportFormat } from "../types";
 
+/*
+ * The file icon in the preview's lower-right corner (the slot) and the menu
+ * a click on it opens: Save, Save As, Copy, and the format to export in.
+ * The file name is edited in the capture's tab (double-click it).
+ */
 const props = defineProps<{
   capture: CaptureDoc;
   render: () => Promise<Uint8Array>;
@@ -27,7 +32,6 @@ watch(
   },
 );
 
-const info = computed(() => FORMAT_INFO[format.value]);
 /** Where Save writes; change it in Settings › General. */
 const folder = computed(() => settings.value?.saveDir || env.defaultSaveDir);
 const separator = computed(() => (env.os === "windows" ? "\\" : "/"));
@@ -94,144 +98,116 @@ async function saveAs() {
   }
 }
 
-/* ---- The format menu and the ⋮ menu, styled like the toolbar's menus ---- */
+/* ---- The menu, styled like the toolbar's menus ---- */
 
-type Menu = "format" | "actions";
-const openMenu = ref<Menu | null>(null);
-const formatMenu = ref<HTMLElement | null>(null);
-const actionsMenu = ref<HTMLElement | null>(null);
+const root = ref<HTMLElement | null>(null);
+const open = ref(false);
+/** The Format submenu, opened by hovering or clicking its row. */
+const formatsOpen = ref(false);
 
 function closeOnOutside(event: PointerEvent) {
-  const menu = openMenu.value === "format" ? formatMenu.value : actionsMenu.value;
-  if (!menu?.contains(event.target as Node)) setMenu(null);
+  /* A press on the icon itself is left to the icon: its click toggles the menu. */
+  if (!root.value?.contains(event.target as Node)) setOpen(false);
 }
 
 function closeOnEscape(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
   /* Don't let the editor also treat this Escape as "deselect" or "cancel crop". */
   event.stopPropagation();
-  setMenu(null);
+  if (formatsOpen.value) formatsOpen.value = false;
+  else setOpen(false);
 }
 
-function setMenu(menu: Menu | null) {
-  openMenu.value = menu;
-  if (menu) {
+function setOpen(next: boolean) {
+  open.value = next;
+  formatsOpen.value = false;
+  if (next) {
     window.addEventListener("pointerdown", closeOnOutside, true);
     window.addEventListener("keydown", closeOnEscape, true);
+    window.addEventListener("blur", close);
   } else {
     window.removeEventListener("pointerdown", closeOnOutside, true);
     window.removeEventListener("keydown", closeOnEscape, true);
+    window.removeEventListener("blur", close);
   }
 }
 
-function toggleMenu(menu: Menu) {
-  setMenu(openMenu.value === menu ? null : menu);
+function close() {
+  setOpen(false);
+}
+
+function toggle() {
+  setOpen(!open.value);
 }
 
 function pickFormat(next: ExportFormat) {
   if (!supported(next)) return;
   format.value = next;
-  setMenu(null);
+  setOpen(false);
 }
 
-/** Close the ⋮ menu, then do what was picked. */
+/** Close the menu, then do what was picked. */
 function runAction(action: () => unknown) {
-  setMenu(null);
+  setOpen(false);
   void action();
 }
 
-onBeforeUnmount(() => setMenu(null));
+onBeforeUnmount(close);
 
-/*
- * The editor toolbar cancels mouse presses so focus stays in a text
- * annotation being typed. Here that would leave the name field focused (and
- * outlined) after clicking the format menu or a button, so let it go.
- */
-const nameInput = ref<HTMLInputElement | null>(null);
-
-function onBarMouseDown(event: MouseEvent) {
-  if (event.target !== nameInput.value && document.activeElement === nameInput.value) nameInput.value?.blur();
-}
-
-defineExpose({ save, saveAs });
+defineExpose({ save, saveAs, toggle, close });
 </script>
 
 <template>
-  <div class="export-bar" @mousedown="onBarMouseDown">
-    <div class="export-fields">
-      <div class="export-name">
-        <input
-          ref="nameInput"
-          v-model="capture.name"
-          type="text"
-          spellcheck="false"
-          aria-label="File name"
-          @keydown.enter="save"
-        />
-        <div ref="formatMenu" class="format-menu">
+  <div ref="root" class="file-corner">
+    <slot />
+    <div v-if="open" class="menu-pop file-pop" role="menu">
+      <button class="menu-item" role="menuitem" :disabled="!ready || busy" @click="runAction(save)">
+        <Icon name="check" />
+        <span>Save</span>
+        <kbd>{{ modKey }}S</kbd>
+      </button>
+      <button class="menu-item" role="menuitem" :disabled="!ready || busy" @click="runAction(saveAs)">
+        <Icon name="saveAs" />
+        <span>Save As…</span>
+        <kbd>{{ modKey }}⇧S</kbd>
+      </button>
+      <button class="menu-item" role="menuitem" :disabled="!ready" @click="runAction(() => emit('copy'))">
+        <Icon name="copy" />
+        <span>Copy to clipboard</span>
+        <kbd>{{ modKey }}C</kbd>
+      </button>
+      <div class="menu-divider" role="separator" />
+      <div class="submenu" @mouseenter="formatsOpen = true" @mouseleave="formatsOpen = false">
+        <button
+          class="menu-item"
+          :class="{ open: formatsOpen }"
+          role="menuitem"
+          aria-haspopup="menu"
+          :aria-expanded="formatsOpen"
+          @click="formatsOpen = !formatsOpen"
+        >
+          <Icon name="image" />
+          <span>Format</span>
+          <span class="submenu-value">.{{ format }}</span>
+          <Icon name="chevron" class="submenu-chevron" />
+        </button>
+        <div v-if="formatsOpen" class="menu-pop format-pop" role="menu">
           <button
-            class="format-trigger"
-            :class="{ open: openMenu === 'format' }"
-            :title="info.note"
-            aria-label="File format"
-            aria-haspopup="menu"
-            :aria-expanded="openMenu === 'format'"
-            @click="toggleMenu('format')"
+            v-for="f in ALL_FORMATS"
+            :key="f"
+            class="menu-item"
+            :class="{ active: format === f }"
+            role="menuitemradio"
+            :aria-checked="format === f"
+            :disabled="!supported(f)"
+            :title="supported(f) ? FORMAT_INFO[f].note : 'Not available on this system'"
+            @click="pickFormat(f)"
           >
-            .{{ format }}
-            <Icon name="chevron" class="chevron" />
+            <span class="format-chip" :style="{ background: FORMAT_INFO[f].color }">{{ FORMAT_INFO[f].label }}</span>
+            <span class="format-note">{{ supported(f) ? FORMAT_INFO[f].note : "Not available" }}</span>
           </button>
-          <div v-if="openMenu === 'format'" class="menu-pop format-pop" role="menu">
-            <span class="menu-label">Format</span>
-            <button
-              v-for="f in ALL_FORMATS"
-              :key="f"
-              class="menu-item"
-              :class="{ active: format === f }"
-              role="menuitemradio"
-              :aria-checked="format === f"
-              :disabled="!supported(f)"
-              :title="supported(f) ? FORMAT_INFO[f].note : 'Not available on this system'"
-              @click="pickFormat(f)"
-            >
-              <span class="format-chip" :style="{ background: FORMAT_INFO[f].color }">{{ FORMAT_INFO[f].label }}</span>
-              <span class="format-note">{{ supported(f) ? FORMAT_INFO[f].note : "Not available" }}</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>
-
-    <div ref="actionsMenu" class="export-actions">
-      <button
-        class="icon-only"
-        :class="{ open: openMenu === 'actions' }"
-        title="Save and copy"
-        aria-label="Save and copy"
-        aria-haspopup="menu"
-        :aria-expanded="openMenu === 'actions'"
-        @click="toggleMenu('actions')"
-      >
-        <Icon name="more" />
-      </button>
-      <div v-if="openMenu === 'actions'" class="menu-pop actions-pop" role="menu">
-        <button class="menu-item" role="menuitem" :disabled="!ready || busy" @click="runAction(save)">
-          <Icon name="check" />
-          <span>Save</span>
-          <kbd>{{ modKey }}S</kbd>
-        </button>
-        <button class="menu-item" role="menuitem" :disabled="!ready || busy" @click="runAction(saveAs)">
-          <Icon name="saveAs" />
-          <span>Save As…</span>
-          <kbd>{{ modKey }}⇧S</kbd>
-        </button>
-        <button class="menu-item" role="menuitem" :disabled="!ready" @click="runAction(() => emit('copy'))">
-          <Icon name="copy" />
-          <span>Copy to clipboard</span>
-          <kbd>{{ modKey }}C</kbd>
-        </button>
-      </div>
-    </div>
-
   </div>
 </template>

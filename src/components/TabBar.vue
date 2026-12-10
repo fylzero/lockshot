@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useRoute, useRouter } from "vue-router";
 import Icon from "./Icon.vue";
 import { api, errorMessage } from "../api";
-import { env, screenAllowed, settings, showToast } from "../store";
+import { env, screenAllowed, settings, showToast, type CaptureDoc } from "../store";
 import { formatAccelerator } from "../hotkeys";
 import { useTabs } from "../tabs";
 import { useUpdater } from "../composables/useUpdater";
@@ -125,6 +125,32 @@ function chooseCapture(mode: CaptureMode) {
   closeMenu();
   void capture(mode);
 }
+
+/* A capture's tab is its file name: double-click it to rename it in place. */
+const renaming = ref<CaptureDoc | null>(null);
+const draft = ref("");
+const renameInput = ref<HTMLInputElement[]>([]);
+
+async function startRename(capture: CaptureDoc | null) {
+  if (!capture) return;
+  renaming.value = capture;
+  draft.value = capture.name;
+  await nextTick();
+  renameInput.value[0]?.focus();
+  renameInput.value[0]?.select();
+}
+
+function finishRename() {
+  const capture = renaming.value;
+  if (!capture) return;
+  const name = draft.value.trim();
+  if (name) capture.name = name;
+  renaming.value = null;
+}
+
+function cancelRename() {
+  renaming.value = null;
+}
 </script>
 
 <template>
@@ -167,7 +193,27 @@ function chooseCapture(mode: CaptureMode) {
         @auxclick.middle="close(tab.id)"
       >
         <Icon :name="TAB_ICONS[tab.kind]" class="tab-icon" />
-        <span class="tab-title">{{ tab.title }}</span>
+        <!-- The hidden copy of the text sizes the field to what's typed. -->
+        <span v-if="tab.capture && renaming === tab.capture" class="tab-title tab-rename" :data-value="draft">
+          <input
+            ref="renameInput"
+            v-model="draft"
+            type="text"
+            spellcheck="false"
+            aria-label="File name"
+            @click.stop
+            @dblclick.stop
+            @keydown.enter.prevent="finishRename"
+            @keydown.esc.prevent.stop="cancelRename"
+            @blur="finishRename"
+          />
+        </span>
+        <span
+          v-else
+          class="tab-title"
+          :title="tab.capture ? 'Double-click to rename' : undefined"
+          @dblclick="startRename(tab.capture)"
+        >{{ tab.title }}</span>
         <button class="tab-close" type="button" :aria-label="`Close ${tab.title}`" @click.stop="close(tab.id)">×</button>
       </div>
     </div>
