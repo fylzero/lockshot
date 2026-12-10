@@ -1434,11 +1434,7 @@ mod mac_window_drag {
                 return;
             }
             let loc = press.event.locationInWindow();
-            if loc.x < 0.0
-                || loc.y < 0.0
-                || loc.x > frame.size.width
-                || loc.y > frame.size.height
-            {
+            if loc.x < 0.0 || loc.y < 0.0 || loc.x > frame.size.width || loc.y > frame.size.height {
                 return;
             }
             ns_window.performWindowDragWithEvent(&press.event);
