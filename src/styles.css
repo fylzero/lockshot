@@ -892,8 +892,12 @@ button.link.open-folder {
   overflow: auto;
   display: grid;
   place-items: center;
-  padding: 1.5rem;
+  padding: 0;
   background: rgb(var(--editor-rgb) / var(--editor-opacity, 1));
+}
+
+.stage.fitted {
+  overflow: hidden;
 }
 
 .canvas-wrap {

@@ -59,6 +59,8 @@ export interface Settings {
   blur: number;
   /** The background behind the image as "#rrggbb"; empty is the theme's own. */
   backgroundColor: string;
+  /** Space around the image in the editor, in pixels (0–100); 0 sits right against the edge. */
+  gutter: number;
   onboarded: boolean;
   /** "permission", "hotkeys" or "tray" while setup is in progress. */
   setupStep: string;

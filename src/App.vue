@@ -19,6 +19,7 @@ import {
   showToast,
   toast,
   floating,
+  syncFloating,
 } from "./store";
 import { PANEL_FLOATING, type Floating } from "./toolbar";
 import { toastLayerClass } from "./toastPosition";
@@ -35,10 +36,7 @@ if (isMac) {
   watch(
     () => activeTab.value.startsWith("editor:"),
     (editing) => {
-      void api
-        .toolbarWant(editing)
-        .then((next) => (floating.value = next))
-        .catch(() => {});
+      void syncFloating(editing);
     },
     { immediate: true },
   );

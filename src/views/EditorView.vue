@@ -31,7 +31,7 @@ import {
   type TextShape,
   type Tool,
 } from "../annotate";
-import { env, floating, settings, showToast, type CaptureDoc } from "../store";
+import { env, floating, settings, showToast, waitForFloating, type CaptureDoc } from "../store";
 import {
   COLORS,
   REDACT_MODES,
@@ -183,38 +183,39 @@ let firstShow = false;
 /** A new image is being opened: hidden until its window size and zoom are settled. */
 const opening = ref(false);
 
-/** The stage's padding on both sides, which fit() also leaves clear. */
-const STAGE_PAD = 48;
+/** Space around the image in CSS pixels, from Settings › Appearance. */
+const gutter = computed(() => settings.value?.gutter ?? 0);
 /*
- * The tool column floats over the stage down the left. The image keeps this
- * far clear of it.
+ * When the tool column sits inside the window, the image keeps this far clear
+ * of it on the left.
  */
 const TOOLBAR_GAP = 12;
 const toolbar = ref<HTMLDivElement | null>(null);
 const toolIsland = ref<InstanceType<typeof ToolIsland> | null>(null);
-/** Where the tool column ends on the left, and where the stage's top edge is, in CSS pixels. */
-const toolbarEdges = ref({ left: 0, top: 0 });
-/** How much more room the left and top of the stage take than the other sides. */
-const extraLeft = () => toolbarEdges.value.left + TOOLBAR_GAP - STAGE_PAD / 2;
-const extraTop = () => toolbarEdges.value.top + TOOLBAR_GAP - STAGE_PAD / 2;
+/** Left clearance for the in-window tool column (0 while it floats outside). */
+const toolbarRight = ref(0);
+const padLeft = computed(() => Math.max(gutter.value, toolbarRight.value));
+const padRight = computed(() => gutter.value);
+const padTop = computed(() => gutter.value);
+const padBottom = computed(() => gutter.value);
+const stageStyle = computed(() => ({
+  paddingTop: `${padTop.value}px`,
+  paddingRight: `${padRight.value}px`,
+  paddingBottom: `${padBottom.value}px`,
+  paddingLeft: `${padLeft.value}px`,
+}));
 
 function measureToolbars() {
   const bar = toolbar.value;
   const island = toolIsland.value?.root;
-  if (!bar) return;
-  toolbarEdges.value = {
-    /* With the tools floating beside the window, the usual padding on the left too. */
-    left: island ? bar.offsetLeft + island.offsetLeft + island.offsetWidth : STAGE_PAD / 2 - TOOLBAR_GAP,
-    /* Nothing sits along the top now: the usual padding, as on the other sides. */
-    top: STAGE_PAD / 2 - TOOLBAR_GAP,
-  };
+  toolbarRight.value = bar && island ? bar.offsetLeft + island.offsetLeft + island.offsetWidth + TOOLBAR_GAP : 0;
 }
 
 /** The space the image needs at 1:1, in CSS pixels, with the stage's padding. */
 function actualSizeNeed() {
   return {
-    w: Math.ceil(view.value.w / dpr) + STAGE_PAD + extraLeft(),
-    h: Math.ceil(view.value.h / dpr) + STAGE_PAD + extraTop(),
+    w: Math.ceil(view.value.w / dpr) + padLeft.value + padRight.value,
+    h: Math.ceil(view.value.h / dpr) + padTop.value + padBottom.value,
   };
 }
 
@@ -223,6 +224,11 @@ function stageBox() {
   const rect = stage.value!.getBoundingClientRect();
   return { w: Math.floor(rect.width), h: Math.floor(rect.height) };
 }
+
+/** When `openImage` auto-sized the window (and what size it got), so the first
+    capture can trim the in-window toolbar's width once floating panels boot. */
+let openedAt = 0;
+let autoSized: { w: number; h: number } | null = null;
 
 /**
  * Show a newly loaded image at 1:1 (100%), with the window sized to hold it
@@ -236,8 +242,11 @@ async function openImage() {
   opening.value = true;
   fitMode.value = false;
   zoom.value = 1;
+  autoSized = null;
   try {
+    if (isMac) await waitForFloating();
     await nextTick();
+    measureToolbars();
     if (settings.value?.resizeWindowToCapture) await sizeWindowToImage();
     if (!stage.value) return;
     const need = actualSizeNeed();
@@ -247,6 +256,10 @@ async function openImage() {
     } else {
       fitMode.value = true;
       fit();
+    }
+    if (settings.value?.resizeWindowToCapture) {
+      openedAt = performance.now();
+      autoSized = { w: window.innerWidth, h: window.innerHeight };
     }
   } finally {
     opening.value = false;
@@ -366,9 +379,11 @@ const MAX_ZOOM = 8;
 /** Fill the stage with the image, past 1:1 too, so it keeps fitting as the window grows. */
 function fit() {
   /* A hidden tab's stage measures 0; it refits when it becomes visible. */
-  if (!stage.value || !view.value.w || !stage.value.clientWidth) return;
-  const availW = Math.max(50, stage.value.clientWidth - STAGE_PAD - extraLeft()) * dpr;
-  const availH = Math.max(50, stage.value.clientHeight - STAGE_PAD - extraTop()) * dpr;
+  if (!stage.value || !view.value.w) return;
+  const box = stageBox();
+  if (!box.w || !box.h) return;
+  const availW = Math.max(50, box.w - padLeft.value - padRight.value) * dpr;
+  const availH = Math.max(50, box.h - padTop.value - padBottom.value) * dpr;
   zoom.value = Math.min(MAX_ZOOM, availW / view.value.w, availH / view.value.h);
 }
 
@@ -1362,6 +1377,7 @@ watch(
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("pointerdown", onWindowPointerDown, true);
+  measureToolbars();
   resizeObserver = new ResizeObserver(() => {
     /* The tool column grows and shrinks as tools come and go. */
     measureToolbars();
@@ -1369,6 +1385,10 @@ onMounted(() => {
   });
   if (stage.value) resizeObserver.observe(stage.value);
   if (toolIsland.value?.root) resizeObserver.observe(toolIsland.value.root);
+});
+
+watch(gutter, () => {
+  if (fitMode.value) fit();
 });
 
 watch(stage, (el, old) => {
@@ -1379,10 +1399,37 @@ watch(stage, (el, old) => {
 /* The tool column leaves the window when it floats beside it and comes back when it can't. */
 watch(
   () => toolIsland.value?.root ?? null,
-  (el, old) => {
+  async (el, old) => {
     if (old) resizeObserver?.unobserve(old);
     if (el) resizeObserver?.observe(el);
     measureToolbars();
+    /* On the first capture after launch, the floating tool window finishes loading
+       shortly after openImage() sized the window with the in-window toolbar's width.
+       Trim that extra width once the tools float out, if the user hasn't resized it. */
+    if (
+      !el &&
+      old &&
+      props.active &&
+      !opening.value &&
+      settings.value?.resizeWindowToCapture &&
+      autoSized &&
+      performance.now() - openedAt < 1500 &&
+      window.innerWidth === autoSized.w &&
+      window.innerHeight === autoSized.h
+    ) {
+      autoSized = null;
+      await sizeWindowToImage();
+      if (!stage.value) return;
+      const need = actualSizeNeed();
+      const box = stageBox();
+      if (!settings.value?.alwaysActualSize && (need.w > box.w || need.h > box.h)) {
+        fitMode.value = true;
+        fit();
+      } else if (fitMode.value) {
+        fit();
+      }
+      return;
+    }
     if (fitMode.value) fit();
   },
   { flush: "post" },
@@ -1403,7 +1450,7 @@ onBeforeUnmount(() => {
       <ToolIsland v-if="!floating.tools" ref="toolIsland" :state="toolbarState" @action="onToolbarAction" />
     </div>
 
-    <div ref="stage" class="stage" :style="{ paddingLeft: `${toolbarEdges.left + TOOLBAR_GAP}px`, paddingTop: `${toolbarEdges.top + TOOLBAR_GAP}px` }" @wheel="onWheel">
+    <div ref="stage" class="stage" :class="{ fitted: fitMode }" :style="stageStyle" @wheel="onWheel">
       <p v-if="loadError" class="muted">{{ loadError }}</p>
       <div
         v-else-if="image"

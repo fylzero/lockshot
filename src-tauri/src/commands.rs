@@ -89,6 +89,9 @@ pub fn update_settings(
     next.blur = next
         .blur
         .clamp(*settings::BLUR.start(), *settings::BLUR.end());
+    next.gutter = next
+        .gutter
+        .clamp(*settings::GUTTER.start(), *settings::GUTTER.end());
     if next.launch_at_login != current.launch_at_login {
         autostart::apply(&app, next.launch_at_login)?;
     }

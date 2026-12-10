@@ -77,6 +77,24 @@ export type CaptureDoc = CaptureReady & { name: string; takenAt: Date };
 /** Which of the editor's panels float in windows beside it (macOS, set by Rust) instead of sitting inside. */
 export const floating = ref<Floating>({ tools: false, zoom: false, file: false });
 
+let floatingSync: Promise<void> = Promise.resolve();
+
+/** Ask Rust whether the editor's panels should float, keeping `floating` in sync. */
+export function syncFloating(want: boolean) {
+  floatingSync = api
+    .toolbarWant(want)
+    .then((next) => {
+      floating.value = next;
+    })
+    .catch(() => {});
+  return floatingSync;
+}
+
+/** Resolves once the latest floating-panel check has updated `floating`. */
+export function waitForFloating() {
+  return floatingSync;
+}
+
 /** Every open capture, in tab order. Each gets its own Editor tab. */
 export const captures = ref<CaptureDoc[]>([]);
 

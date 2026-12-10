@@ -24,10 +24,11 @@ const scrollPageLimits = computed(() =>
   [...new Set([50, 100, 200, 500, 1000, settings.value?.scrollMaxPages ?? 200])].sort((a, b) => a - b),
 );
 
-/* Window opacity, Background blur, and Background color: a faint white glass. */
+/* Window opacity, Background blur, Background color, and Gutter. */
 const DEFAULT_OPACITY = 0.05;
 const DEFAULT_BLUR = 30;
 const DEFAULT_BACKGROUND = "#ffffff";
+const DEFAULT_GUTTER = 0;
 /* macOS takes a blur radius; Windows only has its on/off Acrylic blur; Linux has none. */
 const blurSupported = isMac || isWindows;
 const blurHint = isMac
@@ -610,7 +611,7 @@ const EDITOR_KEYS = [
                 aria-label="Window opacity"
                 @input="saveSettingsSoon"
               />
-              <span style="width: 2.5rem; text-align: right">{{ Math.round(settings.opacity * 100) }}%</span>
+              <span style="width: 3rem; text-align: right">{{ Math.round(settings.opacity * 100) }}%</span>
               <button
                 class="ghost"
                 title="Reset"
@@ -637,12 +638,38 @@ const EDITOR_KEYS = [
                 :disabled="!blurSupported"
                 @input="saveSettingsSoon"
               />
-              <span style="width: 2.5rem; text-align: right">{{ blurLabel }}</span>
+              <span style="width: 3rem; text-align: right">{{ blurLabel }}</span>
               <button
                 class="ghost"
                 title="Reset"
                 :disabled="!blurSupported || settings.blur === DEFAULT_BLUR"
                 @click="settings.blur = DEFAULT_BLUR; saveSettingsSoon()"
+              >
+                <Icon name="reset" />
+              </button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Gutter
+              <small>Space around the image in the editor. At 0px the image sits right against the window's edges.</small>
+            </div>
+            <div class="row-control">
+              <input
+                v-model.number="settings.gutter"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                aria-label="Gutter"
+                @input="saveSettingsSoon"
+              />
+              <span style="width: 3rem; text-align: right">{{ settings.gutter }}px</span>
+              <button
+                class="ghost"
+                title="Reset"
+                :disabled="settings.gutter === DEFAULT_GUTTER"
+                @click="settings.gutter = DEFAULT_GUTTER; saveSettingsSoon()"
               >
                 <Icon name="reset" />
               </button>

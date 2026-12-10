@@ -126,6 +126,9 @@ pub struct Settings {
     /// The background behind the image as "#rrggbb", white by default.
     /// Empty means the theme's own: near-black, or white in the light theme.
     pub background_color: String,
+    /// Space around the image in the editor, in pixels (0 to 100).
+    /// 0 puts the image right against the window's edges.
+    pub gutter: u32,
     /// Setup on Home is finished; until then the window opens at launch.
     pub onboarded: bool,
     /// Which setup step Home shows: "permission", "hotkeys" or "tray".
@@ -160,6 +163,7 @@ impl Default for Settings {
             opacity: 0.05,
             blur: 30,
             background_color: "#ffffff".into(),
+            gutter: 0,
             onboarded: false,
             setup_step: String::new(),
         }
@@ -239,6 +243,7 @@ pub const SCROLL_DELAY_MS: std::ops::RangeInclusive<u32> = 100..=5000;
 pub const SCROLL_MAX_PAGES: std::ops::RangeInclusive<u32> = 2..=1000;
 pub const OPACITY: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 pub const BLUR: std::ops::RangeInclusive<u32> = 0..=40;
+pub const GUTTER: std::ops::RangeInclusive<u32> = 0..=100;
 /// Empty, or a color as "#rrggbb".
 pub fn is_background_color(value: &str) -> bool {
     value.is_empty()
@@ -315,6 +320,9 @@ pub fn from_json(raw: &str) -> Result<Settings, String> {
             "\"backgroundColor\" must be a color like \"#1e1e1e\", or empty for the theme's own."
                 .into(),
         );
+    }
+    if !GUTTER.contains(&settings.gutter) {
+        return Err("\"gutter\" must be between 0 and 100.".into());
     }
     if !SETUP_STEPS.contains(&settings.setup_step.as_str()) {
         return Err("\"setupStep\" must be \"permission\", \"hotkeys\", \"tray\" or empty.".into());
@@ -411,6 +419,7 @@ mod tests {
         assert!(parsed.launch_at_login);
         assert!(parsed.keep_running_in_background);
         assert_eq!(parsed.toast_position, "bottom-left");
+        assert_eq!(parsed.gutter, 0);
     }
 
     #[test]
@@ -472,6 +481,11 @@ mod tests {
         assert!(from_json(r##"{ "backgroundColor": "#12" }"##).is_err());
         assert!(from_json(r#"{ "backgroundColor": "red" }"#).is_err());
         assert!(from_json(r##"{ "backgroundColor": "#1E1e1e" }"##).is_ok());
+        assert!(from_json(r#"{ "gutter": 0 }"#).is_ok());
+        assert!(from_json(r#"{ "gutter": 100 }"#).is_ok());
+        assert!(from_json(r#"{ "gutter": 101 }"#).is_err());
+        assert!(from_json(r#"{ "gutter": -1 }"#).is_err());
+        assert!(from_json(r#"{ "gutter": "24px" }"#).is_err());
         assert!(from_json("[]").is_err());
     }
 }
