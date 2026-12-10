@@ -131,10 +131,26 @@ const renaming = ref<CaptureDoc | null>(null);
 const draft = ref("");
 const renameInput = ref<HTMLInputElement[]>([]);
 
+/*
+ * A press anywhere else ends the rename. Focus alone can't tell: a press on
+ * the tab bar's empty space drags the window and one on the image is taken
+ * by the canvas, and neither moves focus off the field.
+ */
+function finishOnOutside(event: PointerEvent) {
+  if (event.target !== renameInput.value[0]) finishRename();
+}
+
+function stopWatching() {
+  window.removeEventListener("pointerdown", finishOnOutside, true);
+  window.removeEventListener("blur", finishRename);
+}
+
 async function startRename(capture: CaptureDoc | null) {
   if (!capture) return;
   renaming.value = capture;
   draft.value = capture.name;
+  window.addEventListener("pointerdown", finishOnOutside, true);
+  window.addEventListener("blur", finishRename);
   await nextTick();
   renameInput.value[0]?.focus();
   renameInput.value[0]?.select();
@@ -146,11 +162,15 @@ function finishRename() {
   /* Cleared out: back to the default name, with the time it was taken. */
   capture.name = draft.value.trim() || defaultCaptureName(capture);
   renaming.value = null;
+  stopWatching();
 }
 
 function cancelRename() {
   renaming.value = null;
+  stopWatching();
 }
+
+onBeforeUnmount(stopWatching);
 </script>
 
 <template>
