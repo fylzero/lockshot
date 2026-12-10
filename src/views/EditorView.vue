@@ -115,6 +115,16 @@ const dpr = window.devicePixelRatio || 1;
 /** 1 = one image pixel per device pixel. */
 const zoom = ref(1);
 const fitMode = ref(true);
+/*
+ * Keep each axis centered when scrollbars appear and while resizing, until the
+ * user scrolls that axis themselves. Once an axis fits again with no scrollbar,
+ * it goes back to centered for the next time it overflows.
+ */
+let centeredX = true;
+let centeredY = true;
+let lastStage = { cw: 0, ch: 0, sw: 0, sh: 0, left: 0, top: 0 };
+/** Image point kept at the stage's center across a zoom change, per axis (null = centered). */
+let zoomCenter: { x: number | null; y: number | null } | null = null;
 
 const width = computed(() => image.value?.width ?? 0);
 const height = computed(() => image.value?.height ?? 0);
@@ -264,10 +274,21 @@ async function openImage() {
   } finally {
     opening.value = false;
   }
-  if (settings.value?.alwaysActualSize) {
-    /* A capture bigger than the window starts at the top left. */
-    await nextTick();
-    stage.value?.scrollTo(0, 0);
+  await nextTick();
+  const el = stage.value;
+  if (el) {
+    if (settings.value?.alwaysActualSize) {
+      /* A capture bigger than the window starts at the top left. */
+      el.scrollTo(0, 0);
+      centeredX = el.scrollWidth <= el.clientWidth;
+      centeredY = el.scrollHeight <= el.clientHeight;
+      recordStage(el);
+    } else {
+      centeredX = true;
+      centeredY = true;
+      centerStageScroll();
+      if (fitMode.value) recordStage(el);
+    }
   }
   draw();
 }
@@ -280,6 +301,10 @@ function reset() {
   past.value = [];
   future.value = [];
   editing.value = null;
+  centeredX = true;
+  centeredY = true;
+  zoomCenter = null;
+  lastStage = { cw: 0, ch: 0, sw: 0, sh: 0, left: 0, top: 0 };
 }
 
 /* ---- History ---- */
@@ -378,6 +403,8 @@ const MAX_ZOOM = 8;
 
 /** Fill the stage with the image, past 1:1 too, so it keeps fitting as the window grows. */
 function fit() {
+  centeredX = true;
+  centeredY = true;
   /* A hidden tab's stage measures 0; it refits when it becomes visible. */
   if (!stage.value || !view.value.w) return;
   const box = stageBox();
@@ -444,9 +471,105 @@ function windowResized(before: number[]) {
   });
 }
 
+function recordStage(el: HTMLDivElement) {
+  lastStage = {
+    cw: el.clientWidth,
+    ch: el.clientHeight,
+    sw: el.scrollWidth,
+    sh: el.scrollHeight,
+    left: el.scrollLeft,
+    top: el.scrollTop,
+  };
+}
+
+function centerStageScroll() {
+  const el = stage.value;
+  if (!el || opening.value || !image.value || fitMode.value) return;
+  if (!el.clientWidth || !el.clientHeight) return;
+
+  const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+  const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+
+  if (maxX === 0) centeredX = true;
+  else if (centeredX) el.scrollLeft = Math.round(maxX / 2);
+
+  if (maxY === 0) centeredY = true;
+  else if (centeredY) el.scrollTop = Math.round(maxY / 2);
+
+  recordStage(el);
+}
+
+function onStageScroll() {
+  const el = stage.value;
+  if (!el || opening.value || fitMode.value) return;
+  if (!el.clientWidth || !el.clientHeight) return;
+
+  /* Ignore scroll events caused by a resize before ResizeObserver has run. */
+  if (
+    el.clientWidth !== lastStage.cw ||
+    el.clientHeight !== lastStage.ch ||
+    el.scrollWidth !== lastStage.sw ||
+    el.scrollHeight !== lastStage.sh
+  ) {
+    return;
+  }
+
+  const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+  const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+
+  if (maxX === 0) centeredX = true;
+  else if (el.scrollLeft !== lastStage.left) centeredX = false;
+
+  if (maxY === 0) centeredY = true;
+  else if (el.scrollTop !== lastStage.top) centeredY = false;
+
+  lastStage.left = el.scrollLeft;
+  lastStage.top = el.scrollTop;
+}
+
 function setZoom(next: number) {
+  const clamped = Math.min(MAX_ZOOM, Math.max(0.05, next));
+  const el = stage.value;
+  if (!opening.value && el && el.clientWidth && el.clientHeight && !zoomCenter) {
+    const scale = cssScale.value;
+    const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+    const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+    zoomCenter = {
+      x: fitMode.value || maxX === 0 || centeredX ? null : (el.scrollLeft + el.clientWidth / 2 - padLeft.value) / scale,
+      y: fitMode.value || maxY === 0 || centeredY ? null : (el.scrollTop + el.clientHeight / 2 - padTop.value) / scale,
+    };
+    void nextTick(() => {
+      const target = zoomCenter;
+      zoomCenter = null;
+      const stageEl = stage.value;
+      if (!target || !stageEl || opening.value || fitMode.value || !stageEl.clientWidth || !stageEl.clientHeight) return;
+      const newMaxX = Math.max(0, stageEl.scrollWidth - stageEl.clientWidth);
+      const newMaxY = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight);
+      if (newMaxX === 0) {
+        centeredX = true;
+      } else if (target.x === null) {
+        centeredX = true;
+        stageEl.scrollLeft = Math.round(newMaxX / 2);
+      } else {
+        stageEl.scrollLeft = Math.round(
+          Math.min(newMaxX, Math.max(0, padLeft.value + target.x * cssScale.value - stageEl.clientWidth / 2)),
+        );
+      }
+      if (newMaxY === 0) {
+        centeredY = true;
+      } else if (target.y === null) {
+        centeredY = true;
+        stageEl.scrollTop = Math.round(newMaxY / 2);
+      } else {
+        stageEl.scrollTop = Math.round(
+          Math.min(newMaxY, Math.max(0, padTop.value + target.y * cssScale.value - stageEl.clientHeight / 2)),
+        );
+      }
+      recordStage(stageEl);
+    });
+  }
   fitMode.value = false;
-  zoom.value = Math.min(MAX_ZOOM, Math.max(0.05, next));
+  zoom.value = clamped;
 }
 
 function onWheel(event: WheelEvent) {
@@ -541,6 +664,7 @@ watch(
   async () => {
     await nextTick();
     if (fitMode.value) fit();
+    else centerStageScroll();
     draw();
   },
 );
@@ -1370,6 +1494,7 @@ watch(
     await nextTick();
     if (firstShow) return openImage();
     if (fitMode.value) fit();
+    else centerStageScroll();
     draw();
   },
 );
@@ -1382,6 +1507,7 @@ onMounted(() => {
     /* The tool column grows and shrinks as tools come and go. */
     measureToolbars();
     if (fitMode.value) fit();
+    else centerStageScroll();
   });
   if (stage.value) resizeObserver.observe(stage.value);
   if (toolIsland.value?.root) resizeObserver.observe(toolIsland.value.root);
@@ -1389,6 +1515,7 @@ onMounted(() => {
 
 watch(gutter, () => {
   if (fitMode.value) fit();
+  else void nextTick(centerStageScroll);
 });
 
 watch(stage, (el, old) => {
@@ -1431,6 +1558,7 @@ watch(
       return;
     }
     if (fitMode.value) fit();
+    else void nextTick(centerStageScroll);
   },
   { flush: "post" },
 );
@@ -1450,7 +1578,7 @@ onBeforeUnmount(() => {
       <ToolIsland v-if="!floating.tools" ref="toolIsland" :state="toolbarState" @action="onToolbarAction" />
     </div>
 
-    <div ref="stage" class="stage" :class="{ fitted: fitMode }" :style="stageStyle" @wheel="onWheel">
+    <div ref="stage" class="stage" :class="{ fitted: fitMode }" :style="stageStyle" @scroll="onStageScroll" @wheel="onWheel">
       <p v-if="loadError" class="muted">{{ loadError }}</p>
       <div
         v-else-if="image"
