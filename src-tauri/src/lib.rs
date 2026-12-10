@@ -37,43 +37,44 @@ use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 /// Bring the main window forward, optionally on a route like
 /// "/settings/hotkeys" or "/editor/<id>".
 pub fn show_main(app: &AppHandle, route: Option<&str>) {
+    show_main_then(app, route, || {});
+}
+
+/// Bring the main window forward and run `after_show` once it is shown and
+/// focused on the main thread.
+pub fn show_main_then(
+    app: &AppHandle,
+    route: Option<&str>,
+    after_show: impl FnOnce() + Send + 'static,
+) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
     /* The page may still be loading and miss the event; it asks on mount. */
     *PENDING_ROUTE.lock().unwrap() = route.map(str::to_string);
-    #[cfg(target_os = "macos")]
-    {
-        /* Queued ahead of the policy switch, so it sees the policy as it was. */
-        let _ = app.run_on_main_thread(platform::deactivate_if_accessory);
-        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-        if cfg!(debug_assertions) {
-            let _ = app.run_on_main_thread(platform::restore_dock_icon);
-        }
-    }
-    if let Some(route) = route {
-        let _ = window.emit("navigate", route);
-    }
-    let _ = window.unminimize();
-    /*
-     * Open where the user is: on their virtual desktop, and on the screen
-     * they captured on or picked in Settings. Window calls from a capture's
-     * worker thread queue up on the main thread in order, so these land
-     * before the show.
-     */
-    let target = window.clone();
+    let route = route.map(str::to_string);
     let handle = app.clone();
-    let _ = window.run_on_main_thread(move || {
-        platform::move_to_current_desktop(&target);
-        placement::place_main(&handle, &target);
+    platform::promote_to_regular_then(app, move || {
+        if let Some(route) = route {
+            let _ = window.emit("navigate", route);
+        }
+        let _ = window.unminimize();
+        /*
+         * Open where the user is: on their virtual desktop, and on the screen
+         * they captured on or picked in Settings.
+         */
+        platform::move_to_current_desktop(&window);
+        placement::place_main(&handle, &window);
+        let _ = window.show();
+        let _ = window.set_focus();
+        toolbar::update(&handle);
+        after_show();
     });
-    let _ = window.show();
-    let _ = window.set_focus();
-    toolbar::update(app);
 }
 
 /// Back to living in the tray. On macOS that also drops the Dock icon.
 pub fn hide_main(app: &AppHandle) {
+    platform::cancel_show_main();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -157,6 +158,7 @@ pub fn run() {
             /* Spaces: the window opens on the one the user is on (macOS). */
             if let Some(main) = app.get_webview_window("main") {
                 platform::follow_active_space(&main);
+                platform::install_window_drag(&main);
                 /* The window is see-through behind the image (Window opacity in Settings). */
                 corners::round(&main);
             }
@@ -262,6 +264,7 @@ pub fn run() {
             commands::export_settings_json,
             commands::screens,
             commands::size_main_window,
+            commands::start_window_drag,
             commands::permission_status,
             commands::request_screen_permission,
             commands::request_input_permission,

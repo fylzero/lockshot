@@ -494,6 +494,12 @@ pub fn size_main_window(app: AppHandle, width: f64, height: f64) {
     }
 }
 
+/// Drag the main window from its verified press event (avoids macOS top-left snaps).
+#[tauri::command]
+pub fn start_window_drag(window: WebviewWindow) {
+    platform::start_window_drag(&window);
+}
+
 /// The connected screens, for the "Open the editor on" setting.
 #[tauri::command]
 pub fn screens(app: AppHandle) -> Vec<String> {

@@ -1312,6 +1312,161 @@ pub fn follow_active_space(window: &tauri::WebviewWindow) {
 pub fn follow_active_space(_window: &tauri::WebviewWindow) {}
 
 /**
+ * macOS: drag the main window from its real `LeftMouseDown` event instead of
+ * Tauri/tao's `data-tauri-drag-region`.
+ *
+ * `data-tauri-drag-region` invokes `start_dragging` asynchronously over WebKit
+ * IPC, and tao passes whatever `NSApp.currentEvent` happens to be sitting on
+ * the run loop into `-[NSWindow performWindowDragWithEvent:]`. Right after a
+ * screenshot or Cmd+Tabbing back to Lockshot, `currentEvent` can be an
+ * activation/focus event (`AppKitDefined`, `FlagsChanged`, or macOS's `0x15`
+ * event where tao synthesizes a click with screen coordinates instead of
+ * window-local ones), causing AppKit to snap the window's top-left corner to
+ * the cursor (issue #53).
+ *
+ * Recording each real `LeftMouseDown` on `main` synchronously on the main
+ * thread guarantees `performWindowDragWithEvent:` only ever sees a live,
+ * verified press belonging to `main` (and does nothing if the button is
+ * already back up).
+ */
+#[cfg(target_os = "macos")]
+mod mac_window_drag {
+    use std::cell::RefCell;
+    use std::ptr::NonNull;
+    use std::time::{Duration, Instant};
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::Message;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
+    use objc2_foundation::NSRect;
+    use tauri::WebviewWindow;
+
+    struct MainPress {
+        event: Retained<NSEvent>,
+        frame: NSRect,
+        at: Instant,
+    }
+
+    thread_local! {
+        static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+        static LAST_PRESS: RefCell<Option<MainPress>> = const { RefCell::new(None) };
+    }
+
+    fn same_rect(a: NSRect, b: NSRect) -> bool {
+        (a.origin.x - b.origin.x).abs() < 1.0
+            && (a.origin.y - b.origin.y).abs() < 1.0
+            && (a.size.width - b.size.width).abs() < 1.0
+            && (a.size.height - b.size.height).abs() < 1.0
+    }
+
+    pub fn install(window: &WebviewWindow) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if MONITOR.with(|m| m.borrow().is_some()) {
+                return;
+            }
+            let Ok(ptr) = target.ns_window() else {
+                return;
+            };
+            let Some(main_window) = (unsafe { Retained::retain(ptr as *mut NSWindow) }) else {
+                return;
+            };
+            let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+                let event_ref = unsafe { event.as_ref() };
+                let win_num = main_window.windowNumber();
+                if win_num > 0
+                    && event_ref.r#type() == NSEventType::LeftMouseDown
+                    && event_ref.windowNumber() == win_num
+                {
+                    let frame = main_window.frame();
+                    LAST_PRESS.with(|slot| {
+                        *slot.borrow_mut() = Some(MainPress {
+                            event: event_ref.retain(),
+                            frame,
+                            at: Instant::now(),
+                        });
+                    });
+                }
+                event.as_ptr()
+            });
+            if let Some(monitor) = unsafe {
+                NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+                    NSEventMask::LeftMouseDown,
+                    &handler,
+                )
+            } {
+                MONITOR.with(|m| *m.borrow_mut() = Some(monitor));
+            }
+        });
+    }
+
+    pub fn start(window: &WebviewWindow) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if NSEvent::pressedMouseButtons() & 1 == 0 {
+                LAST_PRESS.with(|slot| *slot.borrow_mut() = None);
+                return;
+            }
+            if target.is_fullscreen().unwrap_or(false) {
+                return;
+            }
+            let Ok(ptr) = target.ns_window() else {
+                return;
+            };
+            let Some(ns_window) = (unsafe { Retained::retain(ptr as *mut NSWindow) }) else {
+                return;
+            };
+            if !ns_window.isVisible() {
+                return;
+            }
+            let Some(press) = LAST_PRESS.with(|slot| slot.borrow_mut().take()) else {
+                return;
+            };
+            let frame = ns_window.frame();
+            let win_num = ns_window.windowNumber();
+            if win_num <= 0
+                || press.at.elapsed() > Duration::from_millis(500)
+                || press.event.windowNumber() != win_num
+                || !same_rect(press.frame, frame)
+            {
+                return;
+            }
+            let loc = press.event.locationInWindow();
+            if loc.x < 0.0
+                || loc.y < 0.0
+                || loc.x > frame.size.width
+                || loc.y > frame.size.height
+            {
+                return;
+            }
+            ns_window.performWindowDragWithEvent(&press.event);
+        });
+    }
+}
+
+/// Start recording real left-mouse presses on the main window (macOS).
+#[cfg(target_os = "macos")]
+pub fn install_window_drag(window: &tauri::WebviewWindow) {
+    mac_window_drag::install(window);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_window_drag(_window: &tauri::WebviewWindow) {}
+
+/// Begin dragging the main window from its verified `LeftMouseDown` event.
+#[cfg(target_os = "macos")]
+pub fn start_window_drag(window: &tauri::WebviewWindow) {
+    mac_window_drag::start(window);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn start_window_drag(window: &tauri::WebviewWindow) {
+    let _ = window.start_dragging();
+}
+
+/**
  * Windows: a hidden window stays on the virtual desktop it was last shown
  * on, and showing it switches the user over there. Move it to the desktop
  * of the window in front (the app they captured, or the one they were in)
@@ -1391,34 +1546,306 @@ pub fn restore_dock_icon() {
 }
 
 /**
- * Step Lockshot back from the front if it is active while still menu-bar-only,
- * so the activation that shows the window next counts as a regular app's.
+ * Bring Lockshot from menu-bar-only (`Accessory`) to `Regular` in a way
+ * macOS's Dock / Cmd+Tab switcher actually registers before `show` activates
+ * the window.
  *
- * A capture's overlay activates Lockshot while it is an accessory, and the
- * editor then turns it into a regular app while it is already active. macOS
- * adds it to the end of the Cmd+Tab list then and never sees an activation to
- * move it up, so after clicking into another app, Cmd+Tab offered every other
- * app before Lockshot. Run on the main thread before switching the policy to
- * regular; the window's show and focus reactivate Lockshot right after.
+ * A capture's overlay activates Lockshot while it is an accessory, and
+ * `[NSApp deactivate]` alone does not hand frontmost ownership to another
+ * process. So Dock adds the newly-Regular process at the far right of Cmd+Tab
+ * and never sees a `OtherApp -> Lockshot` activation afterward.
+ *
+ * When already `Regular`, runs `show` immediately on the main thread. When
+ * `Accessory`, yields/activates Dock (falling back to the app that was
+ * frontmost before the capture) until Lockshot is genuinely no longer
+ * frontmost, switches to `Regular`, lets Dock register the foreground
+ * process, and then shows and activates the editor window.
  */
 #[cfg(target_os = "macos")]
-pub fn deactivate_if_accessory() {
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{class, msg_send};
+mod mac_activation {
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
-    /// NSApplicationActivationPolicyAccessory
-    const ACCESSORY: isize = 1;
-    unsafe {
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        if app.is_null() {
-            return;
-        }
-        let policy: isize = msg_send![app, activationPolicy];
-        let active: Bool = msg_send![app, isActive];
-        if policy == ACCESSORY && active.as_bool() {
-            let _: () = msg_send![app, deactivate];
+    use objc2::runtime::{AnyObject, Bool, Sel};
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+    use tauri::AppHandle;
+
+    /// NSApplicationActivationPolicyRegular
+    const REGULAR: isize = 0;
+    /// NSApplicationActivateIgnoringOtherApps
+    const IGNORING_OTHER_APPS: usize = 1 << 1;
+
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    static PREV_APP_PID: AtomicI32 = AtomicI32::new(0);
+
+    pub fn cancel() {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn frontmost_pid() -> i32 {
+        unsafe {
+            let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            if ws.is_null() {
+                return 0;
+            }
+            let front: *mut AnyObject = msg_send![ws, frontmostApplication];
+            if front.is_null() {
+                return 0;
+            }
+            msg_send![front, processIdentifier]
         }
     }
+
+    pub fn remember_frontmost() {
+        let my_pid = std::process::id() as i32;
+        let pid = frontmost_pid();
+        if pid > 0 && pid != my_pid {
+            PREV_APP_PID.store(pid, Ordering::SeqCst);
+        }
+    }
+
+    fn policy_and_active() -> (isize, bool) {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if app.is_null() {
+                return (REGULAR, false);
+            }
+            let policy: isize = msg_send![app, activationPolicy];
+            let active: Bool = msg_send![app, isActive];
+            (policy, active.as_bool())
+        }
+    }
+
+    fn yield_and_activate(target: *mut AnyObject) -> bool {
+        if target.is_null() {
+            return false;
+        }
+        unsafe {
+            let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if !ns_app.is_null() {
+                let responds: Bool = msg_send![
+                    ns_app,
+                    respondsToSelector: Sel::register(c"yieldActivationToApplication:")
+                ];
+                if responds.as_bool() {
+                    let _: () = msg_send![ns_app, yieldActivationToApplication: target];
+                }
+            }
+            let ok: Bool = msg_send![target, activateWithOptions: IGNORING_OTHER_APPS];
+            ok.as_bool()
+        }
+    }
+
+    fn hand_off_to_dock() -> bool {
+        unsafe {
+            let bid = NSString::from_str("com.apple.dock");
+            let apps: *mut AnyObject = msg_send![
+                class!(NSRunningApplication),
+                runningApplicationsWithBundleIdentifier: &*bid
+            ];
+            if apps.is_null() {
+                return false;
+            }
+            let count: usize = msg_send![apps, count];
+            if count == 0 {
+                return false;
+            }
+            let dock: *mut AnyObject = msg_send![apps, objectAtIndex: 0usize];
+            yield_and_activate(dock)
+        }
+    }
+
+    fn hand_off_to_prev() -> bool {
+        let prev_pid = PREV_APP_PID.load(Ordering::SeqCst);
+        let my_pid = std::process::id() as i32;
+        if prev_pid <= 0 || prev_pid == my_pid {
+            return false;
+        }
+        unsafe {
+            let prev: *mut AnyObject = msg_send![
+                class!(NSRunningApplication),
+                runningApplicationWithProcessIdentifier: prev_pid
+            ];
+            yield_and_activate(prev)
+        }
+    }
+
+    fn is_still_frontmost() -> bool {
+        let my_pid = std::process::id() as i32;
+        let active = unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if app.is_null() {
+                false
+            } else {
+                let active: Bool = msg_send![app, isActive];
+                active.as_bool()
+            }
+        };
+        active || frontmost_pid() == my_pid
+    }
+
+    fn set_regular_now() {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if !app.is_null() {
+                let _: Bool = msg_send![app, setActivationPolicy: REGULAR];
+            }
+        }
+        if cfg!(debug_assertions) {
+            super::restore_dock_icon();
+        }
+    }
+
+    fn activate_self_now() {
+        unsafe {
+            let current: *mut AnyObject =
+                msg_send![class!(NSRunningApplication), currentApplication];
+            if !current.is_null() {
+                let _: Bool = msg_send![current, activateWithOptions: IGNORING_OTHER_APPS];
+            }
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if !app.is_null() {
+                let _: () = msg_send![app, activateIgnoringOtherApps: true];
+            }
+        }
+    }
+
+    fn wait_until_not_frontmost(bg: &AppHandle, gen: u64, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if GENERATION.load(Ordering::SeqCst) != gen {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            let (tx, rx) = mpsc::channel();
+            if bg
+                .run_on_main_thread(move || {
+                    let _ = tx.send(is_still_frontmost());
+                })
+                .is_err()
+            {
+                return false;
+            }
+            if rx.recv_timeout(Duration::from_millis(100)).ok() == Some(false) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn promote_then<F>(app: &AppHandle, show: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if GENERATION.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            remember_frontmost();
+            let (policy, active) = policy_and_active();
+            let my_pid = std::process::id() as i32;
+            let front = frontmost_pid();
+            let need_handoff = active || front == my_pid;
+            if policy == REGULAR {
+                show();
+                return;
+            }
+            if need_handoff {
+                let _ = hand_off_to_dock();
+            } else {
+                set_regular_now();
+            }
+            let bg = handle.clone();
+            std::thread::spawn(move || {
+                if need_handoff {
+                    let stepped_back =
+                        wait_until_not_frontmost(&bg, gen, Duration::from_millis(80));
+                    if !stepped_back && GENERATION.load(Ordering::SeqCst) == gen {
+                        let (tx, rx) = mpsc::channel();
+                        if bg
+                            .run_on_main_thread(move || {
+                                let ok = hand_off_to_prev();
+                                let _ = tx.send(ok);
+                            })
+                            .is_ok()
+                            && rx.recv_timeout(Duration::from_millis(100)).ok() == Some(true)
+                        {
+                            let _ = wait_until_not_frontmost(&bg, gen, Duration::from_millis(160));
+                        }
+                    }
+                    if GENERATION.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    /* Now inactive: promote to Regular so Dock adds it before we reactivate. */
+                    let (tx, rx) = mpsc::channel();
+                    if bg
+                        .run_on_main_thread(move || {
+                            if GENERATION.load(Ordering::SeqCst) == gen {
+                                set_regular_now();
+                            }
+                            let _ = tx.send(());
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let _ = rx.recv_timeout(Duration::from_millis(100));
+                }
+                /* Let Dock finish registering the Regular process before activating it. */
+                std::thread::sleep(Duration::from_millis(120));
+                if GENERATION.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                let _ = bg.run_on_main_thread(move || {
+                    if GENERATION.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    show();
+                    activate_self_now();
+                });
+            });
+        });
+    }
+}
+
+/// Remember the currently frontmost non-Lockshot app before an overlay steals focus (macOS).
+#[cfg(target_os = "macos")]
+pub fn remember_frontmost_app() {
+    mac_activation::remember_frontmost();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn remember_frontmost_app() {}
+
+/// Cancel any in-flight `promote_to_regular_then` handoff (e.g. on `hide_main`).
+#[cfg(target_os = "macos")]
+pub fn cancel_show_main() {
+    mac_activation::cancel();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn cancel_show_main() {}
+
+/// Ensure the app is a `Regular` app (waiting for macOS Dock/WindowServer when
+/// transitioning from `Accessory`), then run `show` on the main thread.
+#[cfg(target_os = "macos")]
+pub fn promote_to_regular_then<F>(app: &tauri::AppHandle, show: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    mac_activation::promote_then(app, show);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn promote_to_regular_then<F>(app: &tauri::AppHandle, show: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    let _ = app.run_on_main_thread(show);
 }
 
 /**

@@ -171,6 +171,48 @@ function cancelRename() {
 }
 
 onBeforeUnmount(stopWatching);
+
+/*
+ * On macOS, Tauri's `data-tauri-drag-region` invokes tao's `drag_window()`
+ * asynchronously, which hands whatever `NSApp.currentEvent` sits on the run
+ * loop to `performWindowDragWithEvent:` (including activation events after a
+ * screenshot or Cmd+Tab, snapping the window's top-left corner to the cursor).
+ * Drive the drag from our own verified `LeftMouseDown` event on macOS, while
+ * keeping double-click to zoom on mouseup.
+ */
+let barDblClickAt: { x: number; y: number } | null = null;
+
+function isBarDragTarget(event: MouseEvent) {
+  const target = event.target as HTMLElement | null;
+  return !!target && (target.classList.contains("tab-bar") || target.classList.contains("tab-list"));
+}
+
+function onBarMouseDown(event: MouseEvent) {
+  if (!isMac || event.button !== 0 || !isBarDragTarget(event)) return;
+  if (event.detail === 2) {
+    barDblClickAt = { x: event.clientX, y: event.clientY };
+    return;
+  }
+  if (event.detail !== 1) return;
+  barDblClickAt = null;
+  event.preventDefault();
+  void api.startWindowDrag().catch(() => {});
+}
+
+function onBarMouseUp(event: MouseEvent) {
+  if (!isMac || !barDblClickAt) return;
+  const start = barDblClickAt;
+  barDblClickAt = null;
+  if (
+    event.button === 0 &&
+    event.detail === 2 &&
+    event.clientX === start.x &&
+    event.clientY === start.y &&
+    isBarDragTarget(event)
+  ) {
+    void getCurrentWindow().toggleMaximize().catch(() => {});
+  }
+}
 </script>
 
 <template>
@@ -179,9 +221,11 @@ onBeforeUnmount(stopWatching);
     :class="{ 'traffic-lights': isMac && !fullscreen }"
     role="tablist"
     aria-label="Open views"
-    data-tauri-drag-region
+    :data-tauri-drag-region="isMac ? undefined : ''"
+    @mousedown="onBarMouseDown"
+    @mouseup="onBarMouseUp"
   >
-    <div v-tab-overflow class="tab-list" data-tauri-drag-region>
+    <div v-tab-overflow class="tab-list" :data-tauri-drag-region="isMac ? undefined : ''">
       <div
         class="tab pinned"
         :class="{ active: active === 'home' }"

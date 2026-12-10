@@ -52,6 +52,8 @@ export const api = {
   screens: () => invoke<string[]>("screens"),
   /** Size the window so its content area is width × height CSS pixels. */
   sizeMainWindow: (width: number, height: number) => invoke<void>("size_main_window", { width, height }),
+  /** Drag the main window from its verified press event (macOS). */
+  startWindowDrag: () => invoke<void>("start_window_drag"),
   permissionStatus: () => invoke<PermissionStatus>("permission_status"),
   requestScreenPermission: () => invoke<PermissionStatus>("request_screen_permission"),
   requestInputPermission: () => invoke<PermissionStatus>("request_input_permission"),

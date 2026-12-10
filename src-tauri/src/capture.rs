@@ -220,9 +220,11 @@ fn deliver(app: &AppHandle, image: RgbaImage, name: Option<String>) {
 /// Open a stored capture in a new editor tab.
 pub fn open_stored(app: &AppHandle, ready: CaptureReady) {
     *app.state::<CaptureState>().latest.lock().unwrap() = Some(ready.id.clone());
-    /* The page opens a new editor tab for it when the event arrives. */
-    crate::show_main(app, None);
-    let _ = app.emit_to("main", "capture-ready", ready);
+    /* The page opens a new editor tab for it once the window is up. */
+    let handle = app.clone();
+    crate::show_main_then(app, None, move || {
+        let _ = handle.emit_to("main", "capture-ready", ready);
+    });
 }
 
 /// The whole monitor under the pointer, straight to the editor.
@@ -405,6 +407,7 @@ pub fn start_scroll(app: &AppHandle) -> Result<(), String> {
 fn start_overlays(app: &AppHandle, mode: OverlayMode) -> Result<(), String> {
     let start = Instant::now();
     ensure_permission(app)?;
+    platform::remember_frontmost_app();
     cancel_area(app);
 
     let windows = if mode != OverlayMode::Area {
