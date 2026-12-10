@@ -16,8 +16,8 @@ import { PANEL_ACTION, PANEL_HELLO, PANEL_STATE, type FileAction, type FileState
  * part, outside the menus, counts as a press outside the menu: it closes.
  */
 
-/** Room past the menus for their shadow, as in PanelWindow.vue. */
-const MENU_SHADOW = 28;
+/** Room past the menus for their shadow (0 10px 28px), as in PanelWindow.vue. */
+const MENU_SHADOW = { top: 36, x: 48, bottom: 56 };
 
 /**
  * The space the tools' menus leave beside the tool column: they open 0.6rem
@@ -31,7 +31,7 @@ function besideGap() {
 
 const state = shallowRef<FileState | null>(null);
 /** Where the menu's anchor sits in the window, so every menu fits in it from its top left. */
-const at = ref({ left: MENU_SHADOW, top: MENU_SHADOW });
+const at = ref({ left: MENU_SHADOW.x, top: MENU_SHADOW.top });
 const page = ref<HTMLElement | null>(null);
 
 let reported = "";
@@ -50,10 +50,10 @@ async function measure(tries = 3) {
   const main = page.value?.querySelector<HTMLElement>(".file-pop");
   if (!main) return;
   const rects = menus.map((m) => m.getBoundingClientRect());
-  const left = Math.min(...rects.map((r) => r.left)) - MENU_SHADOW;
-  const top = Math.min(...rects.map((r) => r.top)) - MENU_SHADOW;
-  const right = Math.max(...rects.map((r) => r.right)) + MENU_SHADOW;
-  const bottom = Math.max(...rects.map((r) => r.bottom)) + MENU_SHADOW;
+  const left = Math.min(...rects.map((r) => r.left)) - MENU_SHADOW.x;
+  const top = Math.min(...rects.map((r) => r.top)) - MENU_SHADOW.top;
+  const right = Math.max(...rects.map((r) => r.right)) + MENU_SHADOW.x;
+  const bottom = Math.max(...rects.map((r) => r.bottom)) + MENU_SHADOW.bottom;
   if ((Math.abs(left) > 0.5 || Math.abs(top) > 0.5) && tries > 0) {
     /* Hidden still: move everything in, then measure again. */
     at.value = { left: Math.round(at.value.left - left), top: Math.round(at.value.top - top) };

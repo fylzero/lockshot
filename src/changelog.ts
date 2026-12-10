@@ -7,6 +7,13 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.8.1",
+    date: "December 10, 2026",
+    notes: [
+      "On macOS, the floating toolbar, zoom bar, and their menus now fade their drop shadows out smoothly instead of clipping them into a visible box on light backgrounds.",
+    ],
+  },
+  {
     version: "1.8.0",
     date: "December 9, 2026",
     notes: [

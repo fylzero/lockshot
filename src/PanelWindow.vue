@@ -32,10 +32,19 @@ import {
  */
 const props = defineProps<{ panel: Panel }>();
 
-/** Room around the panel for its shadow; Rust leaves the same (PAD in toolbar.rs). */
-const PAD = 12;
-/** Extra room past a menu, for the menu's deeper shadow. */
-const MENU_SHADOW = 28;
+/**
+ * Room around the panel inside its transparent window so its CSS box-shadow
+ * (0 6px 18px) fades completely to zero alpha before the window edge instead
+ * of clipping into a visible rectangle on light backgrounds.
+ */
+const PAD = 36;
+/**
+ * Extra room past an open menu (.menu-pop, box-shadow: 0 10px 28px) so its
+ * shadow never clips at the window edge. Kept tighter on top (the shadow is
+ * offset +10px downward) so a menu near the top of the tool column never
+ * pushes `top` negative and shifts the column.
+ */
+const MENU_SHADOW = { top: 36, x: 48, bottom: 56 };
 
 const tools = shallowRef<ToolbarState | null>(null);
 const zoom = shallowRef<ZoomState | null>(null);
@@ -84,10 +93,10 @@ function measure() {
   /* A menu may stick out past the window's edge for now: the window grows to it. */
   for (const menu of box.querySelectorAll<HTMLElement>(".menu-pop")) {
     const r = menu.getBoundingClientRect();
-    left = Math.min(left, r.left - MENU_SHADOW);
-    top = Math.min(top, r.top - MENU_SHADOW);
-    right = Math.max(right, r.right + MENU_SHADOW);
-    bottom = Math.max(bottom, r.bottom + MENU_SHADOW);
+    left = Math.min(left, r.left - MENU_SHADOW.x);
+    top = Math.min(top, r.top - MENU_SHADOW.top);
+    right = Math.max(right, r.right + MENU_SHADOW.x);
+    bottom = Math.max(bottom, r.bottom + MENU_SHADOW.bottom);
   }
   const layout = {
     panel: props.panel,

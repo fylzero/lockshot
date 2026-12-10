@@ -21,8 +21,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 /// The event telling the editor which panels float (the rest sit inside it).
 const FLOATING_EVENT: &str = "panel-floating";
-/// Room left around a panel inside its window, for its drop shadow.
-const PAD: f64 = 12.0;
+/// Minimum room between a floating panel and the screen edge before it docks inside the editor.
+const EDGE_MARGIN: f64 = 12.0;
 /// The space between a panel and the editor window.
 const GAP: f64 = 12.0;
 /// The floating file icon's menu window. Its page counts the space the menu
@@ -551,7 +551,7 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
     let (x, y) = match panel {
         Panel::Tools => {
             let x = at.x - GAP - width;
-            if x - PAD < left || height > bottom - top {
+            if x - EDGE_MARGIN < left || height > bottom - top {
                 return None;
             }
             (
@@ -561,7 +561,7 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
         }
         Panel::Zoom => {
             let y = at.y + size.height + GAP;
-            if y + height + PAD > bottom || width > right - left {
+            if y + height + EDGE_MARGIN > bottom || width > right - left {
                 return None;
             }
             (
@@ -571,7 +571,7 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
         }
         Panel::File => {
             let x = at.x + size.width + GAP;
-            if x + width + PAD > right || height > bottom - top {
+            if x + width + EDGE_MARGIN > right || height > bottom - top {
                 return None;
             }
             (
