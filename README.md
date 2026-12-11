@@ -43,7 +43,7 @@ It's a sibling of [Shipyard](https://github.com/fylzero/shipyard) and [Recon](ht
 - **Home and Editor tabs**: Home walks you through setup one step at a time, then shows the capture buttons. Each capture or opened image gets its own Editor tab that keeps its annotations while you switch tabs; ⌘W / Ctrl+W closes tabs back to Home. Open images from Home, or drop a PNG, JPG, GIF, BMP, TIFF or HEIC file on the window.
 - **Annotation editor**: Arrow, line, rectangle, ellipse, pen, highlighter, text, numbered steps (drag from one to point it at what it marks), pixelate (for redaction), and crop, with select-and-move, restyling, undo/redo, zoom, and a keyboard shortcut for every tool.
 - **Save Without Editing**: Tick it in the menu bar / tray menu (or Settings) and every capture is saved straight to a file in the default format, skipping the editor. A small notice in the corner shows the file, with Edit to open that capture for markup after all. It can use its own folder, so you can grab a batch of shots into one place.
-- **Export bar**: An editable file name and format picker, with Copy, Save As…, and Save beside them. A file icon at the right end shows the format; drag it out of the window to drop the image as a file, with its name and format, onto the Desktop, a folder, a browser upload, a chat, or any other app that takes files.
+- **Floating toolbars & file icon**: On macOS, the tool column, zoom slider, and draggable file icon float beside the editor whenever there is room (and dock inside when maximized). Double-click a capture's tab to rename it. Click the file icon for **Save**, **Save As…**, **Copy to clipboard**, and the **Format** picker, or drag it out of the window to drop the image as a file, with its name and format, onto the Desktop, a folder, a browser upload, a chat, or any other app that takes files.
 - **Formats**: PNG (the default, lossless), JPG, HEIC, TIFF, GIF, BMP, and PDF.
 - **File names**: Defaults to `Screenshot-{date}-{time}`, for example `Screenshot-2026-11-19-20.41.07`. The template is editable and supports `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}`, `{second}`, `{width}`, and `{height}`. Existing files are never overwritten.
 - **Automatic updates**: Lockshot checks GitHub for new releases and installs them in place.
@@ -73,7 +73,7 @@ Start any capture with one click, see its hotkey at a glance, or open an image t
 ### Annotation Editor
 
 <p align="center">
-  <img src="docs/screenshots/02-editor.png" alt="Editor with a dashboard capture marked up with a box, numbered steps, an arrow, a text label, a highlight and pixelated email addresses" width="100%">
+  <img src="docs/screenshots/02-editor.png" alt="Editor with floating tool column, zoom slider and file icon, showing a dashboard capture marked up with a box, numbered steps, an arrow, a text label, a highlight and pixelated email addresses" width="100%">
 </p>
 
 Point things out with arrows, boxes, numbered steps, text and the highlighter, and pixelate anything private before you share it.
@@ -81,10 +81,10 @@ Point things out with arrows, boxes, numbered steps, text and the highlighter, a
 ### Export
 
 <p align="center">
-  <img src="docs/screenshots/03-export.png" alt="Format picker open in the export bar, listing PNG, JPG, HEIC, TIFF, GIF, BMP and PDF" width="100%">
+  <img src="docs/screenshots/03-export.png" alt="File menu and format picker open beside the floating file icon, listing Save, Save As, Copy to clipboard, and PNG, JPG, HEIC, TIFF, GIF, BMP and PDF" width="100%">
 </p>
 
-Name the file, pick a format, then copy, save, or drag the file icon straight into another app.
+Double-click the tab to rename, click the file icon to save, copy or pick a format, or drag it straight into another app.
 
 ### Hotkeys
 

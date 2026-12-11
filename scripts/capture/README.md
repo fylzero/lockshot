@@ -10,7 +10,7 @@ Output:
 
 - `docs/screenshots/01-home.png`: Home with the capture cards
 - `docs/screenshots/02-editor.png`: the editor with a box, numbered steps, an arrow, a label, a highlight and pixelated email addresses
-- `docs/screenshots/03-export.png`: the format picker in the export bar
+- `docs/screenshots/03-export.png`: the file menu and format picker off the floating file icon
 - `docs/screenshots/04-hotkeys.png`: Settings › Hotkeys
 - `docs/demo.gif`: the markup drawn live, then the format switched to JPG
 
@@ -41,6 +41,7 @@ Other options:
 ```bash
 bash scripts/capture/capture.sh --dry-run          # render the demo data only
 bash scripts/capture/capture.sh --only 02-editor   # write just one screenshot (and no GIF)
+bash scripts/capture/capture.sh --only demo        # record just the demo GIF
 ```
 
 Don't touch the mouse or keyboard while it runs, about a minute. Review the images, then commit them.
@@ -51,8 +52,8 @@ Don't touch the mouse or keyboard while it runs, about a minute. Review the imag
 2. **Isolated HOME.** The app runs with `HOME=/tmp/lockshot-capture/home`, so it reads a seeded `settings.json` (setup finished, dark theme, no launch at login) instead of yours.
 3. **Running alongside your Lockshot.** Lockshot is single-instance: a second launch hands its arguments to the running copy through `/tmp/com_lockshot_app_si.sock` and exits. If that socket exists, the script moves it aside while the capture copy runs and puts it back afterwards. Your copy, the installed app or `bun run tauri dev`, keeps running and is never quit.
 4. **localStorage.** The webview keeps the theme and the editor's last tool and color in `~/Library/WebKit/com.lockshot.app`, which HOME doesn't redirect. `localstorage.py` saves every row before the run, clears the editor style so the capture starts from the defaults, and restores the rows exactly afterwards.
-5. **Driving the UI.** Coordinates are CSS pixels in the webview, measured in a 1440×872 viewport with `bun run dev` in a browser. The window is 1440×900 with a 32 point title bar (macOS 26). Clicks and drags go through `mouse.js`, which posts CoreGraphics mouse events so the editor's canvas sees real pointer drags. Tools are picked with their keyboard shortcuts.
-6. **GIF.** `screencapture -v` records the window region while the markup is drawn, and ffmpeg turns it into a 960 pixel wide, 12 fps GIF with a generated palette.
+5. **Driving the UI.** Coordinates track the live window bounds via CoreGraphics (Lockshot uses an overlay title bar and resizes to fit the demo image when opened, with the tool column, zoom slider and file icon floating beside the window). Clicks and drags go through `mouse.js`, which posts CoreGraphics mouse events so the editor's canvas sees real pointer drags. Tools are picked with their keyboard shortcuts.
+6. **GIF.** `backdrop.js` puts a solid dark backdrop window behind Lockshot so desktop clutter doesn't appear in the gaps around the floating toolbars. `screencapture -v` records the union bounds of all Lockshot windows while the markup is drawn, and ffmpeg turns it into a 960 pixel wide, 12 fps GIF with a generated palette.
 
 ## Troubleshooting
 
@@ -65,6 +66,7 @@ Don't touch the mouse or keyboard while it runs, about a minute. Review the imag
 
 ```
 scripts/capture/
+├── backdrop.js       # solid dark backdrop window for the GIF recording (JXA)
 ├── capture.sh        # main script
 ├── demo-page.html    # the invented dashboard that gets marked up
 ├── mouse.js          # CoreGraphics clicks and drags (JXA)

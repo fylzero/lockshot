@@ -16,7 +16,7 @@
 #
 # Usage:
 #   scripts/capture/capture.sh [--dry-run] [--only <name>]
-#   names: 01-home 02-editor 03-export 04-hotkeys
+#   names: 01-home 02-editor 03-export 04-hotkeys demo
 #
 # Safety:
 #   - A Lockshot that is already running (the installed app or `tauri dev`)
@@ -42,23 +42,28 @@ SOCKET_ASIDE="$SOCKET.capture-aside"
 
 WINDOW_WIDTH=1440
 WINDOW_HEIGHT=900
-WINDOW_Y=40
-# Coordinates below are CSS pixels in the webview, measured with a 1440x872
-# viewport (bun run dev in a browser). Vertically centered content shifts by
-# half of any difference in the real title bar height, handled by vy().
-REF_VIEW_HEIGHT=872
-# macOS 26's title bar, in points. Override if a different macOS draws it
-# taller or shorter (it is the gap above the tab bar in a capture).
-TITLE_BAR="${LOCKSHOT_TITLE_BAR:-32}"
-# The demo image is 2400x1320 pixels, 1200x660 points: it fits the editor at
-# 100%, centered on the stage, so its top left sits here in the viewport.
-IMAGE_X=120
-IMAGE_Y=135
+WINDOW_Y=80
+# macOS uses an overlay title bar (traffic lights sit inside the 39px tab bar),
+# so web content starts at the very top of the window.
+REF_VIEW_HEIGHT=900
+TITLE_BAR="${LOCKSHOT_TITLE_BAR:-0}"
+TAB_BAR_HEIGHT=39
+# The demo image is 2400x1320 pixels (1200x660 points at 2x). Updated from the
+# live window bounds after opening the image, since Lockshot resizes to fit it.
+DEMO_W=1200
+DEMO_H=660
+WIN_X=0
+WIN_Y=0
+WIN_W=1440
+WIN_H=900
+IMAGE_X=0
+IMAGE_Y=39
 
 DRY_RUN=false
 ONLY_SHOT=""
 APP_PID=""
 RECORD_PID=""
+BACKDROP_PID=""
 
 # ---------------------------------------------------------------- output ----
 BLUE=$'\033[34m'; GREEN=$'\033[32m'; RED=$'\033[31m'; YELLOW=$'\033[33m'; NC=$'\033[0m'
@@ -97,6 +102,7 @@ STORAGE_SAVED=false
 cleanup() {
   local code=$?
   [[ -n "$RECORD_PID" ]] && kill -INT "$RECORD_PID" 2>/dev/null || true
+  [[ -n "$BACKDROP_PID" ]] && kill "$BACKDROP_PID" 2>/dev/null || true
   # Quit only the instance this script started, and wait so its webview has
   # written localStorage before the saved rows go back.
   if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
@@ -170,11 +176,42 @@ MOUSE=(osascript -l JavaScript "$SCRIPT_DIR/mouse.js")
 window_id() {
   osascript -l JavaScript -e "ObjC.import('CoreGraphics');
     var l=ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly,0)));
-    l.filter(w=>w.kCGWindowOwnerPID==$APP_PID&&w.kCGWindowLayer==0&&w.kCGWindowBounds.Width>500).map(w=>w.kCGWindowNumber).join('')" 2>/dev/null
+    var w=l.find(w=>w.kCGWindowOwnerPID==$APP_PID&&w.kCGWindowLayer==0&&w.kCGWindowName=='Lockshot')
+      ||l.find(w=>w.kCGWindowOwnerPID==$APP_PID&&w.kCGWindowLayer==0&&w.kCGWindowBounds.Width>500);
+    w?String(w.kCGWindowNumber):''" 2>/dev/null
+}
+
+window_bounds() {
+  local name="$1"
+  osascript -l JavaScript -e "ObjC.import('CoreGraphics');
+    var l=ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly,0)));
+    var w=l.find(w=>w.kCGWindowOwnerPID==$APP_PID&&w.kCGWindowLayer==0&&w.kCGWindowName=='$name')
+      ||('$name'=='Lockshot'&&l.find(w=>w.kCGWindowOwnerPID==$APP_PID&&w.kCGWindowLayer==0&&w.kCGWindowBounds.Width>500));
+    if(!w) ''; else [Math.round(w.kCGWindowBounds.X),Math.round(w.kCGWindowBounds.Y),Math.round(w.kCGWindowBounds.Width),Math.round(w.kCGWindowBounds.Height)].join(' ')" 2>/dev/null
+}
+
+all_windows_bounds() {
+  osascript -l JavaScript -e "ObjC.import('CoreGraphics');
+    var l=ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly,0)));
+    var ws=l.filter(w=>w.kCGWindowOwnerPID==$APP_PID&&w.kCGWindowLayer==0&&w.kCGWindowBounds.Width>10&&w.kCGWindowBounds.Height>10);
+    if(!ws.length) ''; else {
+      var x1=Math.min(...ws.map(w=>w.kCGWindowBounds.X));
+      var y1=Math.min(...ws.map(w=>w.kCGWindowBounds.Y));
+      var x2=Math.max(...ws.map(w=>w.kCGWindowBounds.X+w.kCGWindowBounds.Width));
+      var y2=Math.max(...ws.map(w=>w.kCGWindowBounds.Y+w.kCGWindowBounds.Height));
+      [Math.round(x1),Math.round(y1),Math.round(x2-x1),Math.round(y2-y1)].join(' ');
+    }" 2>/dev/null
+}
+
+sync_main_window() {
+  read -r WIN_X WIN_Y WIN_W WIN_H < <(window_bounds "Lockshot")
+  [[ -n "${WIN_W:-}" ]] || die "Could not read Lockshot window bounds"
+  IMAGE_X=$(( (WIN_W - DEMO_W) / 2 ))
+  IMAGE_Y=$(( TAB_BAR_HEIGHT + (WIN_H - TAB_BAR_HEIGHT - DEMO_H) / 2 ))
 }
 
 app_sys_events() {  # run an AppleScript snippet "inside" our process
-  osascript -e "tell application \"System Events\" to tell (first process whose unix id is $APP_PID) to $1" 2>/dev/null
+  osascript -e "tell application \"System Events\" to tell (first process whose unix id is $APP_PID) to $1"
 }
 
 bring_to_front() {
@@ -186,14 +223,13 @@ bring_to_front() {
   die "Could not bring Lockshot to the front"
 }
 
-# Viewport (CSS pixel) coordinates to screen points. vy_c is for content
-# centered vertically in the window, which moves by half the height change.
-sx()   { echo $(( WINDOW_X + $1 )); }
-sy()   { echo $(( CONTENT_Y + $1 )); }
-sy_c() { echo $(( CONTENT_Y + $1 + (VIEW_HEIGHT - REF_VIEW_HEIGHT) / 2 )); }
+# Viewport (CSS pixel) coordinates to screen points.
+sx()   { echo $(( WIN_X + $1 )); }
+sy()   { echo $(( WIN_Y + TITLE_BAR + $1 )); }
+sy_c() { echo $(( WIN_Y + TITLE_BAR + $1 + (WIN_H - TITLE_BAR - REF_VIEW_HEIGHT) / 2 )); }
 # Demo image coordinates (points from its top left) to screen points.
-ix()   { echo $(( WINDOW_X + IMAGE_X + $1 )); }
-iy()   { echo $(( CONTENT_Y + IMAGE_Y + $1 + (VIEW_HEIGHT - REF_VIEW_HEIGHT) / 2 )); }
+ix()   { echo $(( WIN_X + IMAGE_X + $1 )); }
+iy()   { echo $(( WIN_Y + IMAGE_Y + $1 )); }
 
 click()    { bring_to_front; "${MOUSE[@]}" click "$(sx "$1")" "$(sy "$2")"; sleep "${3:-0.8}"; }
 click_c()  { bring_to_front; "${MOUSE[@]}" click "$(sx "$1")" "$(sy_c "$2")"; sleep "${3:-0.8}"; }
@@ -210,8 +246,8 @@ type_text(){ osascript -e "tell application \"System Events\" to keystroke \"$1\
 press_return() { key_code 36 "$@"; }
 press_escape() { key_code 53 "$@"; }
 
-# Park the pointer over empty status bar so nothing shows a hover state.
-park_pointer() { "${MOUSE[@]}" move "$(sx 720)" "$(sy $(( VIEW_HEIGHT - 4 )))"; sleep 0.4; }
+# Park the pointer over empty tab bar space so nothing shows a hover state.
+park_pointer() { "${MOUSE[@]}" move "$(sx $(( WIN_W / 2 )))" "$(sy 19)"; sleep 0.4; }
 
 capture() {
   local name="$1"
@@ -232,24 +268,42 @@ app_sys_events "tell window 1 to set position to {$WINDOW_X, $WINDOW_Y}"
 app_sys_events "tell window 1 to set size to {$WINDOW_WIDTH, $WINDOW_HEIGHT}"
 sleep 1.5
 bring_to_front
-
-# The web content's height is the window's minus the title bar.
-VIEW_HEIGHT=$(( WINDOW_HEIGHT - TITLE_BAR ))
-CONTENT_Y=$(( WINDOW_Y + TITLE_BAR ))
-success "Window ready (${WINDOW_WIDTH}x${WINDOW_HEIGHT} at $WINDOW_X,$WINDOW_Y, content ${VIEW_HEIGHT} tall)"
+sync_main_window
+success "Window ready (${WIN_W}x${WIN_H} at $WIN_X,$WIN_Y)"
 
 # The first click after launch can be swallowed while the window activates.
 park_pointer
-click 720 $(( VIEW_HEIGHT - 4 )) 0.5
+click $(( WIN_W / 2 )) 19 0.5
 
 # ----------------------------------------------------------- the editor -----
 open_demo_image() {
-  click_c 720 620 1.5                     # Open image… on Home
+  sync_main_window
+  click_c $(( WIN_W / 2 )) 620 1.5        # Open image… on Home
   key "g" "command down, shift down" 0.8  # Go to folder in the open panel
   type_text "$DEMO_IMAGE"
   sleep 0.6
   press_return 1
   press_return 2
+  sync_main_window
+  info "Editor window resized to ${WIN_W}x${WIN_H} at $WIN_X,$WIN_Y (image at $IMAGE_X,$IMAGE_Y)"
+}
+
+open_file_menu() {
+  local fx fy fw fh
+  read -r fx fy fw fh < <(window_bounds "Lockshot File")
+  [[ -n "${fw:-}" ]] || die "Floating file icon window not found"
+  "${MOUSE[@]}" click "$(( fx + fw / 2 ))" "$(( fy + fh / 2 ))"
+  sleep "${1:-0.8}"
+}
+
+open_format_submenu() {
+  local fx fy fw fh
+  read -r fx fy fw fh < <(window_bounds "Lockshot File")
+  [[ -n "${fw:-}" ]] || die "Floating file icon window not found"
+  local icon_cy=$(( fy + fh / 2 ))
+  # Hovering the Format row at the bottom of .file-pop opens the Format submenu.
+  "${MOUSE[@]}" move "$(( WIN_X + WIN_W - 60 ))" "$(( icon_cy + 48 ))"
+  sleep "${1:-0.8}"
 }
 
 # Mark the dashboard up. Points are in the demo image, 1200x660.
@@ -268,55 +322,90 @@ annotate() {
 }
 
 # ----------------------------------------------------------- screenshots ----
-# 1. Home with the capture cards
-park_pointer
-capture 01-home
+if [[ "$ONLY_SHOT" != "demo" ]]; then
+  # 1. Home with the capture cards
+  park_pointer
+  capture 01-home
+  [[ "$ONLY_SHOT" == "01-home" ]] && { success "Done."; exit 0; }
 
-# 2. The editor with a marked-up capture
-open_demo_image
-[[ -n "$ONLY_SHOT" && "$ONLY_SHOT" == 01-home ]] || annotate 0.4
-park_pointer
-capture 02-editor
+  # 2. The editor with a marked-up capture and floating toolbars
+  open_demo_image
+  annotate 0.4
+  park_pointer
+  capture 02-editor
+  [[ "$ONLY_SHOT" == "02-editor" ]] && { success "Done."; exit 0; }
 
-# 3. The format picker in the export bar
-click 1277 58 0.8
-park_pointer
-capture 03-export
-press_escape 0.5
+  # 3. The file menu and format picker off the floating file icon
+  open_file_menu 0.8
+  open_format_submenu 0.8
+  capture 03-export
+  press_escape 0.4
+  press_escape 0.4
+  [[ "$ONLY_SHOT" == "03-export" ]] && { success "Done."; exit 0; }
 
-# 4. Settings › Hotkeys
-click 1424 19 1.5      # Settings
-click 84 130 1         # Hotkeys
-park_pointer
-capture 04-hotkeys
+  # 4. Settings › Hotkeys
+  click $(( WIN_W - 18 )) 19 1.0  # Settings gear in the tab bar
+  app_sys_events "tell window 1 to set position to {$WINDOW_X, $WINDOW_Y}"
+  app_sys_events "tell window 1 to set size to {$WINDOW_WIDTH, $WINDOW_HEIGHT}"
+  sleep 1.0
+  sync_main_window
+  click 84 130 1                  # Hotkeys
+  park_pointer
+  capture 04-hotkeys
+fi
 
 # ----------------------------------------------------------------- GIF ------
-if [[ -z "$ONLY_SHOT" ]]; then
+if [[ -z "$ONLY_SHOT" || "$ONLY_SHOT" == "demo" ]]; then
   info "Recording the demo GIF"
-  # Close Settings and the marked-up tab, back to Home.
-  key "w" "command down" 0.8
-  key "w" "command down" 0.8
-  click 21 19 1
+  if [[ -z "$ONLY_SHOT" ]]; then
+    # Close Settings and the marked-up tab, back to Home.
+    key "w" "command down" 0.8
+    key "w" "command down" 0.8
+    click 105 19 1                # Home tab (past the macOS traffic lights)
+  fi
   open_demo_image
   park_pointer
 
+  read -r REC_X REC_Y REC_W REC_H < <(all_windows_bounds)
+  # Add balanced breathing room above the window and past the right file icon.
+  REC_Y=$(( REC_Y - 16 ))
+  REC_H=$(( REC_H + 16 ))
+  REC_W=$(( REC_W + 16 ))
+  info "Recording region: ${REC_W}x${REC_H} at ${REC_X},${REC_Y}"
+
+  # Place a solid dark backdrop behind Lockshot so desktop clutter doesn't show
+  # in the transparent gaps around the floating toolbars.
+  osascript -l JavaScript "$SCRIPT_DIR/backdrop.js" \
+    "$(( REC_X - 4 ))" "$(( REC_Y - 4 ))" "$(( REC_W + 8 ))" "$(( REC_H + 8 ))" "#161b22" >/dev/null 2>&1 &
+  BACKDROP_PID=$!
+  sleep 0.6
+  bring_to_front
+  sleep 0.4
+
   TEMP_VIDEO="$WORK_DIR/demo.mov"
   PALETTE="$WORK_DIR/palette.png"
-  screencapture -v -R"$WINDOW_X,$WINDOW_Y,$WINDOW_WIDTH,$WINDOW_HEIGHT" "$TEMP_VIDEO" 2>/dev/null &
+  screencapture -v -R"$REC_X,$REC_Y,$REC_W,$REC_H" "$TEMP_VIDEO" 2>/dev/null &
   RECORD_PID=$!
   sleep 1.5
 
   annotate 0.7
   park_pointer
   sleep 1
-  click 1277 58 1.2      # format picker
-  click 1104 147 1       # JPG
+  open_file_menu 1.0
+  open_format_submenu 1.0
+  # Pick JPG (second item in the Format submenu, left of .file-pop).
+  read -r fx fy fw fh < <(window_bounds "Lockshot File")
+  icon_cy=$(( fy + fh / 2 ))
+  "${MOUSE[@]}" click "$(( WIN_X + WIN_W - 300 ))" "$(( icon_cy - 89 ))"
+  sleep 0.6
   park_pointer
   sleep 1.5
 
   kill -INT "$RECORD_PID" 2>/dev/null || true
   wait "$RECORD_PID" 2>/dev/null || true
   RECORD_PID=""
+  kill "$BACKDROP_PID" 2>/dev/null || true
+  BACKDROP_PID=""
   sleep 1
   [[ -s "$TEMP_VIDEO" ]] || die "Recording failed (is Screen Recording allowed for this app?)"
 
