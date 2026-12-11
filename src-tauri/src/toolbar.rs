@@ -501,10 +501,13 @@ fn follow_pointer(app: &AppHandle) {
 #[cfg(not(target_os = "macos"))]
 fn follow_pointer(_app: &AppHandle) {}
 
+#[cfg(target_os = "macos")]
+type FileRect = ((f64, f64), (f64, f64));
+
 /// The floating windows showing now, by label, plus the file icon's own rect
 /// `(origin, size)` inside `filebar` when it is showing.
 #[cfg(target_os = "macos")]
-fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<((f64, f64), (f64, f64))>) {
+fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<FileRect>) {
     let Some(state) = app.try_state::<ToolbarState>() else {
         return (Vec::new(), None);
     };
