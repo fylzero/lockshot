@@ -8,6 +8,8 @@ mod export;
 mod frame;
 mod hotkeys;
 #[cfg(target_os = "macos")]
+mod mac_capture;
+#[cfg(target_os = "macos")]
 mod menu;
 mod ocr;
 mod placement;

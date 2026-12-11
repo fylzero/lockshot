@@ -10,6 +10,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     version: "1.8.1",
     date: "December 10, 2026",
     notes: [
+      "On macOS with multiple displays (including a MacBook open beside an external monitor), full-screen and area captures now capture each display directly via ScreenCaptureKit at its native resolution and aspect ratio, overlays fill the full display without getting clamped below the menu bar or notch, and the editor, floating panels, and save toast adapt cleanly across mixed-DPI screens.",
       "Hovering over the file icon now shows an open-hand grab cursor—including when it floats beside the editor on macOS—highlighting that you can drag it out to drop the file anywhere.",
       "The zoom bar now includes an inline slider between − and + for fine-grained zoom from 5% to 400%, with a 100% tick mark that lightly snaps into place as you drag or scroll past it (hold Shift or use the arrow keys to fine-tune past it, double-click the slider to jump straight to 1:1, or scroll over the slider or percentage to zoom).",
       "Hold Option (Alt on Windows and Linux) and scroll in the editor to zoom smoothly toward the cursor—joining Command/Ctrl + scroll and trackpad pinch, which now zoom smoothly toward the pointer as well.",

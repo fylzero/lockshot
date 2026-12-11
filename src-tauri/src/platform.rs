@@ -517,15 +517,99 @@ pub fn cursor_point(app: &tauri::AppHandle) -> Option<(i32, i32)> {
  * menu bar, so the overlay would leave a strip of live screen at the top that
  * could not be selected.
  *
- * The frame is set in one go from the display's own NSScreen. Moving and
- * then resizing (what Tauri's set_position and set_size do) keeps the
- * bottom-left corner fixed during the resize, so an overlay that changed to
- * a display of another height ended up shifted, part on the wrong screen
- * (issue #31). `bounds` (points, top-left origin) is only used if no
+ * The frame is set in one go from the display's own NSScreen, after raising
+ * the window level and bypassing AppKit's `constrainFrameRect:toScreen:` for
+ * overlay windows (otherwise macOS can clamp a newly created or moved overlay
+ * below the menu bar / MacBook notch, squishing the frozen screenshot inside
+ * it). Waits for the main thread so the frame is applied before `overlay-start`
+ * reaches the page. `bounds` (points, top-left origin) is only used if no
  * NSScreen matches the display.
  */
 #[cfg(target_os = "macos")]
+mod mac_overlay_frame {
+    use std::collections::HashSet;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::sync::{Mutex, Once, OnceLock};
+
+    use objc2::ffi::{
+        class_addMethod, class_getInstanceMethod, method_getImplementation, method_getTypeEncoding,
+        method_setImplementation, object_getClass,
+    };
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::sel;
+    use objc2_foundation::NSRect;
+
+    static OVERLAYS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+    static ORIG_CONSTRAIN_IMP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static HOOK_ONCE: Once = Once::new();
+
+    fn overlays() -> &'static Mutex<HashSet<usize>> {
+        OVERLAYS.get_or_init(|| Mutex::new(HashSet::new()))
+    }
+
+    unsafe extern "C" fn overlay_constrain_frame_rect(
+        this: *mut AnyObject,
+        cmd: Sel,
+        frame_rect: NSRect,
+        screen: *mut AnyObject,
+    ) -> NSRect {
+        if overlays()
+            .lock()
+            .is_ok_and(|set| set.contains(&(this as usize)))
+        {
+            return frame_rect;
+        }
+        let orig_ptr = ORIG_CONSTRAIN_IMP.load(Ordering::Acquire);
+        if orig_ptr.is_null() {
+            return frame_rect;
+        }
+        let orig: unsafe extern "C" fn(*mut AnyObject, Sel, NSRect, *mut AnyObject) -> NSRect =
+            std::mem::transmute(orig_ptr);
+        orig(this, cmd, frame_rect, screen)
+    }
+
+    /// Allow `ns_window` to occupy the full `NSScreen.frame` (including over
+    /// the menu bar and MacBook notch) without affecting non-overlay windows.
+    pub unsafe fn allow_unconstrained(ns_window: *mut AnyObject) {
+        if ns_window.is_null() {
+            return;
+        }
+        if let Ok(mut set) = overlays().lock() {
+            set.insert(ns_window as usize);
+        }
+        HOOK_ONCE.call_once(|| {
+            let cls = object_getClass(ns_window.cast_const());
+            if cls.is_null() {
+                return;
+            }
+            let selector = sel!(constrainFrameRect:toScreen:);
+            let method = class_getInstanceMethod(cls, selector);
+            if method.is_null() {
+                return;
+            }
+            let Some(orig) = method_getImplementation(method) else {
+                return;
+            };
+            ORIG_CONSTRAIN_IMP.store(orig as *mut c_void, Ordering::Release);
+            let replacement: Imp = std::mem::transmute(
+                overlay_constrain_frame_rect
+                    as unsafe extern "C" fn(*mut AnyObject, Sel, NSRect, *mut AnyObject) -> NSRect,
+            );
+            let types = method_getTypeEncoding(method);
+            let added = class_addMethod(cls as *mut AnyClass, selector, replacement, types);
+            if !added.as_bool() {
+                let _ = method_setImplementation(method, replacement);
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i32, i32, u32, u32)) {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2::MainThreadMarker;
@@ -534,12 +618,10 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
 
     /// NSScreenSaverWindowLevel
     const LEVEL: isize = 1000;
-    /*
-     * Captures run on a worker thread, and AppKit aborts the app if a window
-     * is touched off the main thread, so hop over to it.
-     */
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
+    /// NSWindowCollectionBehaviorCanJoinAllSpaces | Stationary | FullScreenAuxiliary
+    const OVERLAY_BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 8);
+
+    let apply = move |target: &tauri::WebviewWindow, mtm: MainThreadMarker| {
         let Ok(ns_window) = target.ns_window() else {
             return;
         };
@@ -547,9 +629,6 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
         if ns_window.is_null() {
             return;
         }
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
         let screens = NSScreen::screens(mtm);
         let key = NSString::from_str("NSScreenNumber");
         let matched = screens.iter().find(|screen| {
@@ -575,10 +654,38 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
             }
         };
         unsafe {
-            let _: () = msg_send![ns_window, setFrame: frame, display: false];
+            mac_overlay_frame::allow_unconstrained(ns_window);
+            let behavior: usize = msg_send![ns_window, collectionBehavior];
+            let _: () = msg_send![ns_window, setCollectionBehavior: behavior | OVERLAY_BEHAVIOR];
+            /* Raise the level before setting the frame so AppKit never clamps below the menu bar. */
             let _: () = msg_send![ns_window, setLevel: LEVEL];
+            let _: () = msg_send![ns_window, setFrame: frame, display: true];
         }
-    });
+    };
+
+    /*
+     * Captures run on a worker thread, and AppKit aborts the app if a window
+     * is touched off the main thread. If we're already on the main thread, run
+     * inline so we never deadlock; otherwise hop over and wait so the frame is
+     * settled before `overlay-start` or `overlayRefit` continues.
+     */
+    if let Some(mtm) = MainThreadMarker::new() {
+        apply(window, mtm);
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let target = window.clone();
+    if window
+        .run_on_main_thread(move || {
+            if let Some(mtm) = MainThreadMarker::new() {
+                apply(&target, mtm);
+            }
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+    }
 }
 
 /// Place a Scrolling Capture border strip using global CoreGraphics points

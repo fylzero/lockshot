@@ -16,7 +16,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::capture::{self, CaptureReady};
 use crate::commands::AppState;
 use crate::settings::{self, Settings};
-use crate::{export, tray};
+use crate::{export, platform, tray};
 
 pub const TOAST_LABEL: &str = "toast";
 /// Logical size of the toast window, and its gap from the screen edge.
@@ -297,42 +297,87 @@ pub fn prewarm(app: &AppHandle) {
     let _ = toast_window(app);
 }
 
+/// Convert a Tauri physical monitor value into native placement units:
+/// logical points on macOS, physical pixels elsewhere.
+fn native(value: f64, scale: f64) -> f64 {
+    if cfg!(target_os = "macos") {
+        value / scale
+    } else {
+        value
+    }
+}
+
+fn set_toast_position(window: &WebviewWindow, x: i32, y: i32) {
+    if cfg!(target_os = "macos") {
+        let _ = window.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
+    } else {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
 /**
  * Bottom-right of the display under the pointer, clear of the Dock or
  * taskbar. Never under the pointer: Scrolling Capture scrolls whatever is
  * there, and the toast would catch the scroll. While a Scrolling Capture
  * runs it also keeps out of the area being captured, trying the other
  * corners in turn.
+ *
+ * Uses logical points on macOS (immune to mixed-DPI scale mismatches between
+ * the primary display, target display, and the toast's previous display) and
+ * physical pixels elsewhere.
  */
 fn place(app: &AppHandle, window: &WebviewWindow) {
-    let monitor = app
-        .cursor_position()
-        .ok()
-        .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+    let pointer = platform::cursor_point(app).map(|(x, y)| (x as f64, y as f64));
+    let monitor = pointer
+        .and_then(|(px, py)| {
+            app.available_monitors().ok()?.into_iter().find(|m| {
+                let s = m.scale_factor();
+                let x = native(m.position().x as f64, s);
+                let y = native(m.position().y as f64, s);
+                let w = native(m.size().width as f64, s);
+                let h = native(m.size().height as f64, s);
+                px >= x && py >= y && px < x + w && py < y + h
+            })
+        })
         .or_else(|| app.primary_monitor().ok().flatten());
     let _ = window.set_size(tauri::LogicalSize::new(TOAST_WIDTH, TOAST_HEIGHT));
     let Some(monitor) = monitor else {
         return;
     };
     let scale = monitor.scale_factor();
+    let unit = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        scale
+    };
     let area = monitor.work_area();
-    let (w, h) = (TOAST_WIDTH * scale, TOAST_HEIGHT * scale);
-    let margin = TOAST_MARGIN * scale;
-    let (left, top) = (
-        area.position.x as f64 + margin,
-        area.position.y as f64 + margin,
+    let (ax, ay) = (
+        native(area.position.x as f64, scale),
+        native(area.position.y as f64, scale),
     );
-    let right = area.position.x as f64 + area.size.width as f64 - w - margin;
-    let bottom = area.position.y as f64 + area.size.height as f64 - h - margin;
+    let (aw, ah) = (
+        native(area.size.width as f64, scale),
+        native(area.size.height as f64, scale),
+    );
+    let (w, h) = (TOAST_WIDTH * unit, TOAST_HEIGHT * unit);
+    let margin = TOAST_MARGIN * unit;
+    let (left, top) = (ax + margin, ay + margin);
+    let right = ax + aw - w - margin;
+    let bottom = ay + ah - h - margin;
     let corners = [(right, bottom), (right, top), (left, bottom), (left, top)];
 
     let state = app.state::<ToastState>();
     let avoid = state.avoid.lock().unwrap().map(|(fx, fy, fw, fh)| {
-        let (mx, my) = (monitor.position().x as f64, monitor.position().y as f64);
-        let (mw, mh) = (monitor.size().width as f64, monitor.size().height as f64);
+        let (mx, my) = (
+            native(monitor.position().x as f64, scale),
+            native(monitor.position().y as f64, scale),
+        );
+        let (mw, mh) = (
+            native(monitor.size().width as f64, scale),
+            native(monitor.size().height as f64, scale),
+        );
         (mx + fx * mw, my + fy * mh, fw * mw, fh * mh)
     });
-    let pointer = app.cursor_position().ok().map(|p| (p.x, p.y));
     let free_of_pointer = |&(x, y): &(f64, f64)| {
         !pointer.is_some_and(|(px, py)| px >= x && px < x + w && py >= y && py < y + h)
     };
@@ -352,7 +397,7 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
         .unwrap_or(corners[0]);
     let spot = (x.round() as i32, y.round() as i32);
     *state.spot.lock().unwrap() = Some(spot);
-    let _ = window.set_position(tauri::PhysicalPosition::new(spot.0, spot.1));
+    set_toast_position(window, spot.0, spot.1);
 }
 
 /// Where the toast goes when it is shown.
@@ -391,7 +436,7 @@ fn show_at(app: &AppHandle, toast: Toast, placement: Placement) {
     match spot.filter(|_| placement == Placement::Same) {
         /* Also brings it back if it was moved off-screen for a capture. */
         Some((x, y)) => {
-            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            set_toast_position(&window, x, y);
         }
         None => place(app, &window),
     }

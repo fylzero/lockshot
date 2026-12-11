@@ -43,11 +43,18 @@ impl Session {
 
     fn start(&self, index: usize) -> Option<OverlayStart> {
         let shot = self.shots.get(index)?;
+        let (logical_width, logical_height) = if cfg!(target_os = "macos") {
+            (Some(shot.bounds.width), Some(shot.bounds.height))
+        } else {
+            (None, None)
+        };
         Some(OverlayStart {
             session: self.id.clone(),
             index,
             width: shot.image.width(),
             height: shot.image.height(),
+            logical_width,
+            logical_height,
             mode: self.mode,
             windows: shot.windows.clone(),
         })
@@ -107,6 +114,9 @@ pub struct OverlayStart {
     pub index: usize,
     pub width: u32,
     pub height: u32,
+    /// Display size in logical points on macOS (CSS pixels the overlay should fill).
+    pub logical_width: Option<u32>,
+    pub logical_height: Option<u32>,
     pub mode: OverlayMode,
     pub windows: Vec<WindowTarget>,
 }
@@ -238,6 +248,19 @@ pub fn capture_screen(app: &AppHandle) -> Result<(), String> {
         .or_else(|| monitors.iter().find(|m| m.is_primary().unwrap_or(false)))
         .or(monitors.first())
         .ok_or_else(|| capture_err("no displays found"))?;
+    #[cfg(target_os = "macos")]
+    let image = {
+        let capturer = crate::mac_capture::DisplayCapturer::new();
+        match monitor
+            .id()
+            .ok()
+            .and_then(|id| capturer.capture_display(id).ok())
+        {
+            Some(image) => image,
+            None => monitor.capture_image().map_err(capture_err)?,
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
     let image = monitor.capture_image().map_err(capture_err)?;
     deliver(app, image, None);
     Ok(())
@@ -417,12 +440,20 @@ fn start_overlays(app: &AppHandle, mode: OverlayMode) -> Result<(), String> {
     };
     let monitors = Monitor::all().map_err(capture_err)?;
     let point = platform::cursor_point(app);
+    #[cfg(target_os = "macos")]
+    let capturer = crate::mac_capture::DisplayCapturer::new();
     let mut shots = Vec::new();
     let mut placements = Vec::new();
     for monitor in &monitors {
         let Some(bounds) = monitor_bounds(monitor) else {
             continue;
         };
+        #[cfg(target_os = "macos")]
+        let image = match capturer.capture_display(bounds.id) {
+            Ok(image) => image,
+            Err(_) => monitor.capture_image().map_err(capture_err)?,
+        };
+        #[cfg(not(target_os = "macos"))]
         let image = monitor.capture_image().map_err(capture_err)?;
         let under_pointer = point.is_some_and(|p| contains(&bounds, p));
         shots.push(MonitorShot {

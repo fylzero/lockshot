@@ -109,6 +109,9 @@ export interface OverlayStart {
   index: number;
   width: number;
   height: number;
+  /** Display size in logical points on macOS (CSS pixels the overlay should fill). */
+  logicalWidth: number | null;
+  logicalHeight: number | null;
   /** "scroll" picks a window by the part that scrolls, or selects an area like "area". */
   mode: "area" | "window" | "scroll";
   /** Front to back; empty in area mode. */

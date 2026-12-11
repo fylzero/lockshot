@@ -98,25 +98,31 @@ const labelStyle = computed(() => {
   };
 });
 
-/** The window is the shape of the display it shows, give or take rounding. */
+/** The window matches the display it shows in both logical size (when known) and aspect ratio. */
 function fits(next: OverlayStart) {
   const W = window.innerWidth;
   const H = window.innerHeight;
-  if (!W || !H) return true;
+  if (!W || !H) return false;
+  if (next.logicalWidth && next.logicalHeight) {
+    if (Math.abs(W - next.logicalWidth) > 2 || Math.abs(H - next.logicalHeight) > 2) return false;
+  }
   return Math.abs(W / H - next.width / next.height) < 0.01;
 }
 
 /**
  * The frozen image is stretched to fill the window, so a window that came
- * out the wrong shape would show the display squished (issue #31). Ask for
- * it to be put back over its display, and wait for the resize.
+ * out the wrong size or shape would show the display squished (issues #31, #49).
+ * Ask for it to be put back over its display, and wait for the resize.
  */
 async function ensureFit(next: OverlayStart) {
   if (fits(next)) return;
   console.warn(
-    `[overlay ${win.label}] page ${window.innerWidth}x${window.innerHeight} does not match the ${next.width}x${next.height} display; placing it again`,
+    `[overlay ${win.label}] page ${window.innerWidth}x${window.innerHeight} does not match the ${next.width}x${next.height}` +
+      (next.logicalWidth && next.logicalHeight ? ` (${next.logicalWidth}x${next.logicalHeight}pt)` : "") +
+      ` display; placing it again`,
   );
   await api.overlayRefit().catch(() => {});
+  if (fits(next)) return;
   await new Promise<void>((resolve) => {
     const done = () => {
       window.removeEventListener("resize", done);
@@ -178,6 +184,14 @@ async function begin(next: OverlayStart) {
    * opaque, so the old one never flashes up (issue #40).
    */
   await api.overlayShow();
+  await nextFrames(1);
+  if (session.value !== next.session) return;
+  /* A hidden macOS webview can defer viewport updates until it is ordered on screen
+     (still transparent here at alpha 0); re-check once visible before revealing. */
+  if (!fits(next)) {
+    await ensureFit(next);
+    if (session.value !== next.session) return;
+  }
   await nextFrames(2);
   if (session.value !== next.session) return;
   const revealed = await api.overlayReveal();

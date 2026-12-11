@@ -242,8 +242,11 @@ pub fn overlay_pending(app: AppHandle, window: WebviewWindow) -> Option<OverlayS
 }
 
 #[tauri::command]
-pub fn overlay_refit(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    capture::refit_overlay(&app, window.label())
+pub async fn overlay_refit(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = window.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || capture::refit_overlay(&app, &label))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 /// Show a capture overlay see-through, before its new frame has rendered.

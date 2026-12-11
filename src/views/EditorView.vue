@@ -113,7 +113,7 @@ const canvas = ref<HTMLCanvasElement | null>(null);
 const stage = ref<HTMLDivElement | null>(null);
 const textArea = ref<HTMLTextAreaElement | null>(null);
 
-const dpr = window.devicePixelRatio || 1;
+const dpr = ref(window.devicePixelRatio || 1);
 /** 1 = one image pixel per device pixel. */
 const zoom = ref(1);
 const fitMode = ref(true);
@@ -133,10 +133,10 @@ const height = computed(() => image.value?.height ?? 0);
 /**
  * Image pixels per size unit. SIZES are in screen points, so at 100% zoom an
  * annotation is the same size on every capture, large or small, Retina or 1x.
- * It must not depend on the capture's dimensions or the zoom level.
+ * Tracks `window.devicePixelRatio` reactively when the window moves between
+ * displays of different densities (e.g. Retina laptop + 1x external monitor).
  */
-const unit = dpr;
-const cssScale = computed(() => zoom.value / dpr);
+const cssScale = computed(() => zoom.value / dpr.value);
 /** The part of the image on screen: the applied crop, or all of it while cropping. */
 const view = computed<Rect>(() =>
   crop.value && tool.value !== "crop" ? crop.value : { x: 0, y: 0, w: width.value, h: height.value },
@@ -151,7 +151,7 @@ const canOutline = computed(
 );
 
 function sizeFor(kind: "stroke" | "text" | "step") {
-  return Math.round(SIZES[sizeIndex.value][kind] * unit);
+  return Math.round(SIZES[sizeIndex.value][kind] * dpr.value);
 }
 
 /* ---- Loading ---- */
@@ -226,8 +226,8 @@ function measureToolbars() {
 /** The space the image needs at 1:1, in CSS pixels, with the stage's padding. */
 function actualSizeNeed() {
   return {
-    w: Math.ceil(view.value.w / dpr) + padLeft.value + padRight.value,
-    h: Math.ceil(view.value.h / dpr) + padTop.value + padBottom.value,
+    w: Math.ceil(view.value.w / dpr.value) + padLeft.value + padRight.value,
+    h: Math.ceil(view.value.h / dpr.value) + padTop.value + padBottom.value,
   };
 }
 
@@ -274,6 +274,7 @@ let autoSized: { w: number; h: number } | null = null;
 async function openImage() {
   if (!firstShow) return;
   firstShow = false;
+  syncDpr();
   opening.value = true;
   fitMode.value = false;
   zoom.value = 1;
@@ -432,8 +433,8 @@ function fit() {
   if (!stage.value || !view.value.w) return;
   const box = stageBox();
   if (!box.w || !box.h) return;
-  const availW = Math.max(50, box.w - padLeft.value - padRight.value) * dpr;
-  const availH = Math.max(50, box.h - padTop.value - padBottom.value) * dpr;
+  const availW = Math.max(50, box.w - padLeft.value - padRight.value) * dpr.value;
+  const availH = Math.max(50, box.h - padTop.value - padBottom.value) * dpr.value;
   zoom.value = Math.min(MAX_ZOOM, availW / view.value.w, availH / view.value.h);
 }
 
@@ -1129,7 +1130,7 @@ function restyleSelected(change: { color?: string; size?: number; outline?: Text
   const t = editing.value;
   if (t) {
     if (change.color) t.color = change.color;
-    if (change.size != null) t.size = Math.round(SIZES[change.size].text * unit);
+    if (change.size != null) t.size = Math.round(SIZES[change.size].text * dpr.value);
     if (change.outline) t.outline = change.outline;
     return;
   }
@@ -1143,9 +1144,9 @@ function restyleSelected(change: { color?: string; size?: number; outline?: Text
       if (change.redact && next.kind === "blur") next.redact = change.redact;
       if (change.size != null) {
         const size = SIZES[change.size];
-        if (next.kind === "text") next.size = Math.round(size.text * unit);
-        else if (next.kind === "step") next.size = Math.round(size.step * unit);
-        else next.width = Math.round(size.stroke * unit);
+        if (next.kind === "text") next.size = Math.round(size.text * dpr.value);
+        else if (next.kind === "step") next.size = Math.round(size.step * dpr.value);
+        else next.width = Math.round(size.stroke * dpr.value);
       }
       return next;
     }),
@@ -1592,12 +1593,36 @@ watch(
   },
 );
 
+let dprMedia: MediaQueryList | null = null;
+
+function syncDpr() {
+  const next = window.devicePixelRatio || 1;
+  if (dpr.value !== next) dpr.value = next;
+}
+
+function watchDpr() {
+  dprMedia?.removeEventListener("change", onDprChange);
+  dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+  dprMedia.addEventListener("change", onDprChange);
+}
+
+function onDprChange() {
+  syncDpr();
+  watchDpr();
+  if (!props.active) return;
+  if (fitMode.value) fit();
+  else void nextTick(centerStageScroll);
+  draw();
+}
+
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("pointerdown", onWindowPointerDown, true);
+  watchDpr();
   measureToolbars();
   measureStage();
   resizeObserver = new ResizeObserver(() => {
+    syncDpr();
     /* The tool column grows and shrinks as tools come and go. */
     measureToolbars();
     measureStage();
@@ -1661,6 +1686,7 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("pointerdown", onWindowPointerDown, true);
+  dprMedia?.removeEventListener("change", onDprChange);
   resizeObserver?.disconnect();
   cancelAnimationFrame(frame);
 });

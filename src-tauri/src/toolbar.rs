@@ -614,11 +614,14 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
     let at = main.outer_position().ok()?.to_logical::<f64>(scale);
     let size = main.outer_size().ok()?.to_logical::<f64>(scale);
     let monitor = main.current_monitor().ok()??;
+    /* `monitor.work_area()` is scaled by the monitor's own scale factor, which
+    can differ from `main.scale_factor()` while crossing mixed-DPI screens. */
+    let monitor_scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let left = area.position.x as f64 / scale;
-    let top = area.position.y as f64 / scale;
-    let right = left + area.size.width as f64 / scale;
-    let bottom = top + area.size.height as f64 / scale;
+    let left = area.position.x as f64 / monitor_scale;
+    let top = area.position.y as f64 / monitor_scale;
+    let right = left + area.size.width as f64 / monitor_scale;
+    let bottom = top + area.size.height as f64 / monitor_scale;
 
     let (x, y) = match panel {
         Panel::Tools => {
