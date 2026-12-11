@@ -222,7 +222,7 @@ pub fn update(app: &AppHandle) -> Floating {
     if menu_shown.is_some() || next.iter().any(|layout| layout.shown.is_some()) {
         follow_pointer(app);
     } else {
-        stop_following();
+        stop_following(app);
     }
     if floating != was {
         let _ = app.emit_to("main", FLOATING_EVENT, floating);
@@ -292,9 +292,68 @@ fn update_menu(
 static FOLLOW_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Bumped whenever floating panels open, hide, move or resize so stationary pointers re-evaluate.
 static LAYOUT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Whether we currently hold the open-hand cursor for the floating file icon.
+#[cfg(target_os = "macos")]
+static FILE_CURSOR_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
-fn stop_following() {
+fn stop_following(app: &AppHandle) {
     FOLLOW_TOKEN.store(0, std::sync::atomic::Ordering::Release);
+    #[cfg(target_os = "macos")]
+    if FILE_CURSOR_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+        let _ = app.run_on_main_thread(|| update_file_cursor(false));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/**
+ * Show the open-hand (grab) cursor while hovering the floating file icon, and
+ * restore the arrow when leaving it. WebKit doesn't apply CSS cursors in
+ * non-key windows, so AppKit sets the cursor directly to highlight drag
+ * capability (issue #55).
+ */
+#[cfg(target_os = "macos")]
+fn update_file_cursor(over_file: bool) {
+    use std::sync::atomic::Ordering;
+
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+    use objc2_app_kit::NSEvent;
+
+    // SAFETY: called on the main thread from `follow_pointer` / `stop_following`.
+    unsafe {
+        let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let active: Bool = if ns_app.is_null() {
+            Bool::NO
+        } else {
+            msg_send![ns_app, isActive]
+        };
+        if !active.as_bool() {
+            FILE_CURSOR_ACTIVE.store(false, Ordering::Release);
+            return;
+        }
+        /* Don't fight AppKit's drag cursor while a mouse button is held down. */
+        if NSEvent::pressedMouseButtons() != 0 {
+            return;
+        }
+        let open_hand: *mut AnyObject = msg_send![class!(NSCursor), openHandCursor];
+        let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+        if over_file {
+            if !open_hand.is_null() && current != open_hand {
+                let _: () = msg_send![open_hand, set];
+            }
+            FILE_CURSOR_ACTIVE.store(true, Ordering::Release);
+        } else if FILE_CURSOR_ACTIVE.swap(false, Ordering::AcqRel)
+            && !open_hand.is_null()
+            && current == open_hand
+        {
+            let arrow: *mut AnyObject = msg_send![class!(NSCursor), arrowCursor];
+            if !arrow.is_null() {
+                let _: () = msg_send![arrow, set];
+            }
+        }
+    }
 }
 
 /**
@@ -363,7 +422,7 @@ fn follow_pointer(app: &AppHandle) {
                 };
                 let mouse = NSEvent::mouseLocation();
                 let top = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(mouse, 0, mtm);
-                let visible = showing(&app_main);
+                let (visible, file_rect) = showing(&app_main);
                 let all_labels = [
                     Panel::Tools.label(),
                     Panel::Zoom.label(),
@@ -371,6 +430,7 @@ fn follow_pointer(app: &AppHandle) {
                     MENU_LABEL,
                 ];
                 let mut sent = last_sent_main.lock().unwrap();
+                let mut over_file = false;
                 for (idx, &label) in all_labels.iter().enumerate() {
                     if !visible.contains(&label) {
                         sent[idx] = None;
@@ -410,6 +470,14 @@ fn follow_pointer(app: &AppHandle) {
                         if occluded {
                             (-1, -1)
                         } else {
+                            if label == Panel::File.label() {
+                                if let Some(((ox, oy), (iw, ih))) = file_rect {
+                                    let (x, y) = (lx as f64, ly as f64);
+                                    if x >= ox && x < ox + iw && y >= oy && y < oy + ih {
+                                        over_file = true;
+                                    }
+                                }
+                            }
                             (lx, ly)
                         }
                     } else {
@@ -420,6 +488,7 @@ fn follow_pointer(app: &AppHandle) {
                         let _ = app_main.emit_to(label, POINTER_EVENT, next);
                     }
                 }
+                update_file_cursor(over_file);
             });
             if dispatched.is_err() {
                 in_flight.store(false, Ordering::Release);
@@ -432,11 +501,12 @@ fn follow_pointer(app: &AppHandle) {
 #[cfg(not(target_os = "macos"))]
 fn follow_pointer(_app: &AppHandle) {}
 
-/// The floating windows showing now, by label.
+/// The floating windows showing now, by label, plus the file icon's own rect
+/// `(origin, size)` inside `filebar` when it is showing.
 #[cfg(target_os = "macos")]
-fn showing(app: &AppHandle) -> Vec<&'static str> {
+fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<((f64, f64), (f64, f64))>) {
     let Some(state) = app.try_state::<ToolbarState>() else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let state = state.0.lock().unwrap();
     let mut labels: Vec<&'static str> = Panel::ALL
@@ -447,7 +517,9 @@ fn showing(app: &AppHandle) -> Vec<&'static str> {
     if state.menu_shown.is_some() {
         labels.push(MENU_LABEL);
     }
-    labels
+    let file = &state.panels[Panel::File.index()];
+    let file_rect = file.shown.map(|_| (file.origin, file.island));
+    (labels, file_rect)
 }
 
 /// The editor window's top left, in points.

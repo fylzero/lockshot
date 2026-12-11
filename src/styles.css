@@ -1167,8 +1167,12 @@ button.link.open-folder {
   transform: translateY(-1px) scale(1.05);
 }
 
+.file-badge.draggable:active,
 .file-badge.dragging {
   cursor: grabbing;
+}
+
+.file-badge.dragging {
   opacity: 0.6;
 }
 
