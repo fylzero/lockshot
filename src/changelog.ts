@@ -7,7 +7,7 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "1.8.1",
+    version: "1.9.0",
     date: "December 10, 2026",
     notes: [
       "On macOS with multiple displays (including a MacBook open beside an external monitor), full-screen and area captures now capture each display directly via ScreenCaptureKit at its native resolution and aspect ratio, overlays fill the full display without getting clamped below the menu bar or notch, and the editor, floating panels, and save toast adapt cleanly across mixed-DPI screens.",
