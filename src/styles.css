@@ -994,6 +994,7 @@ button.link.open-folder {
   transform: translateX(-50%);
   white-space: nowrap;
   display: flex;
+  align-items: center;
   gap: 0.25rem;
   padding: 0.25rem;
   border: 1px solid var(--border);
@@ -1008,12 +1009,111 @@ button.link.open-folder {
   font-size: 0.85rem;
 }
 
-.zoom-controls span {
+.zoom-controls .zoom-percent {
   align-self: center;
-  min-width: 3.2rem;
+  min-width: 3rem;
   text-align: center;
   font-size: 0.85rem;
   color: var(--text-soft);
+}
+
+.zoom-slider-wrap {
+  --thumb: 11px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 7.25rem;
+  height: 1.4rem;
+  margin: 0 0.15rem;
+}
+
+/* Subtle tick mark showing where 100% (1:1) sits on the logarithmic track. */
+.zoom-slider-tick {
+  position: absolute;
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--unit-t));
+  top: 50%;
+  width: 1.5px;
+  height: 9px;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+  background: var(--text-faint);
+  pointer-events: none;
+  transition: background-color 0.1s ease, height 0.1s ease;
+}
+
+.zoom-slider-tick.active {
+  height: 11px;
+  background: var(--accent-text);
+}
+
+.zoom-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.zoom-slider:focus {
+  outline: none;
+}
+
+.zoom-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--fill-t)),
+    var(--border) calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--fill-t))
+  );
+}
+
+.zoom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((3px - var(--thumb)) / 2);
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-raised);
+  background: var(--text);
+  box-shadow: 0 1px 3px var(--shadow);
+  transition: transform 0.1s ease, background-color 0.1s ease;
+}
+
+.zoom-slider:hover::-webkit-slider-thumb,
+.zoom-slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+  background: var(--accent-text);
+}
+
+.zoom-slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.zoom-slider::-moz-range-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--fill-t)),
+    var(--border) calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--fill-t))
+  );
+}
+
+.zoom-slider::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-raised);
+  background: var(--text);
+  box-shadow: 0 1px 3px var(--shadow);
 }
 
 /* The output size, set off from the zoom buttons by a thin line. */

@@ -72,8 +72,28 @@ export type ToolbarAction =
   | { type: "redo" }
   | { type: "reset" };
 
+/** Zoom bounds shared between the editor and the zoom slider. */
+export const MIN_ZOOM = 0.05;
+export const MAX_ZOOM = 4;
+
+const LOG_ZOOM_RATIO = Math.log(MAX_ZOOM / MIN_ZOOM);
+
+/** Map a zoom factor to a normalized logarithmic slider position in [0, 1]. */
+export function zoomToSlider(zoom: number): number {
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+  return Math.log(clamped / MIN_ZOOM) / LOG_ZOOM_RATIO;
+}
+
+/** Map a normalized logarithmic slider position in [0, 1] back to a zoom factor. */
+export function sliderToZoom(pos: number): number {
+  const clamped = Math.min(1, Math.max(0, pos));
+  return MIN_ZOOM * Math.exp(clamped * LOG_ZOOM_RATIO);
+}
+
 /** What the zoom bar shows. */
 export interface ZoomState {
+  /** Exact zoom factor (e.g. 1 = 100%), for the slider. */
+  zoom: number;
   /** The zoom, as a whole percentage. */
   percent: number;
   /** A new capture is opening: no zoom shown or lit up yet. */
@@ -85,7 +105,13 @@ export interface ZoomState {
   height: number;
 }
 
-export type ZoomAction = { type: "out" } | { type: "in" } | { type: "fit" } | { type: "actual" };
+export type ZoomAction =
+  | { type: "out" }
+  | { type: "in" }
+  | { type: "set"; zoom: number }
+  | { type: "wheel"; dy: number }
+  | { type: "fit" }
+  | { type: "actual" };
 
 /** What the file icon and its menu show. */
 export interface FileState {

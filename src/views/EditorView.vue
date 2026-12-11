@@ -34,6 +34,8 @@ import {
 import { env, floating, settings, showToast, waitForFloating, type CaptureDoc } from "../store";
 import {
   COLORS,
+  MAX_ZOOM,
+  MIN_ZOOM,
   REDACT_MODES,
   SHAPE_TOOLS,
   SIZES,
@@ -123,8 +125,8 @@ const fitMode = ref(true);
 let centeredX = true;
 let centeredY = true;
 let lastStage = { cw: 0, ch: 0, sw: 0, sh: 0, left: 0, top: 0 };
-/** Image point kept at the stage's center across a zoom change, per axis (null = centered). */
-let zoomCenter: { x: number | null; y: number | null } | null = null;
+/** Image point kept fixed at a viewport offset across a zoom change (null = stage center). */
+let zoomCenter: { x: number | null; y: number | null; viewX: number | null; viewY: number | null } | null = null;
 
 const width = computed(() => image.value?.width ?? 0);
 const height = computed(() => image.value?.height ?? 0);
@@ -229,11 +231,34 @@ function actualSizeNeed() {
   };
 }
 
+/** The stage's outer size (scrollbars included), kept current by ResizeObserver. */
+const stageSize = ref({ w: 0, h: 0 });
+
 /** The stage's size, scrollbars included, so a scrollbar never counts as chrome. */
 function stageBox() {
   const rect = stage.value!.getBoundingClientRect();
   return { w: Math.floor(rect.width), h: Math.floor(rect.height) };
 }
+
+function measureStage() {
+  if (!stage.value) return;
+  const box = stageBox();
+  if (stageSize.value.w !== box.w || stageSize.value.h !== box.h) stageSize.value = box;
+}
+
+/**
+ * True when the image at its current zoom fits inside the stage without
+ * scrollbars. Hiding overflow when both axes fit avoids scrollbar hysteresis
+ * when zooming back down to 1:1 from >100%.
+ */
+const stageFits = computed(() => {
+  if (fitMode.value) return true;
+  const { w, h } = stageSize.value;
+  if (!w || !h || !view.value.w || !view.value.h) return false;
+  const needW = Math.ceil(view.value.w * cssScale.value - 1e-6) + padLeft.value + padRight.value;
+  const needH = Math.ceil(view.value.h * cssScale.value - 1e-6) + padTop.value + padBottom.value;
+  return needW <= w && needH <= h;
+});
 
 /** When `openImage` auto-sized the window (and what size it got), so the first
     capture can trim the in-window toolbar's width once floating panels boot. */
@@ -260,6 +285,7 @@ async function openImage() {
     if (settings.value?.resizeWindowToCapture) await sizeWindowToImage();
     if (!stage.value) return;
     const need = actualSizeNeed();
+    measureStage();
     const box = stageBox();
     if (settings.value?.alwaysActualSize || (need.w <= box.w && need.h <= box.h)) {
       setZoom(1);
@@ -398,9 +424,6 @@ const cropActionsStyle = computed(() => {
 
 /* ---- Zoom ---- */
 
-/** The furthest the image zooms in, by hand or by Fit. */
-const MAX_ZOOM = 8;
-
 /** Fill the stage with the image, past 1:1 too, so it keeps fitting as the window grows. */
 function fit() {
   centeredX = true;
@@ -527,17 +550,30 @@ function onStageScroll() {
   lastStage.top = el.scrollTop;
 }
 
-function setZoom(next: number) {
-  const clamped = Math.min(MAX_ZOOM, Math.max(0.05, next));
+function setZoom(next: number, anchor?: { clientX: number; clientY: number }) {
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
   const el = stage.value;
   if (!opening.value && el && el.clientWidth && el.clientHeight && !zoomCenter) {
     const scale = cssScale.value;
-    const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
-    const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
-    zoomCenter = {
-      x: fitMode.value || maxX === 0 || centeredX ? null : (el.scrollLeft + el.clientWidth / 2 - padLeft.value) / scale,
-      y: fitMode.value || maxY === 0 || centeredY ? null : (el.scrollTop + el.clientHeight / 2 - padTop.value) / scale,
-    };
+    if (anchor && canvas.value) {
+      const stageRect = el.getBoundingClientRect();
+      const canvasRect = canvas.value.getBoundingClientRect();
+      zoomCenter = {
+        x: (anchor.clientX - canvasRect.left) / scale,
+        y: (anchor.clientY - canvasRect.top) / scale,
+        viewX: anchor.clientX - stageRect.left,
+        viewY: anchor.clientY - stageRect.top,
+      };
+    } else {
+      const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+      const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+      zoomCenter = {
+        x: fitMode.value || maxX === 0 || centeredX ? null : (el.scrollLeft + el.clientWidth / 2 - padLeft.value) / scale,
+        y: fitMode.value || maxY === 0 || centeredY ? null : (el.scrollTop + el.clientHeight / 2 - padTop.value) / scale,
+        viewX: null,
+        viewY: null,
+      };
+    }
     void nextTick(() => {
       const target = zoomCenter;
       zoomCenter = null;
@@ -551,8 +587,10 @@ function setZoom(next: number) {
         centeredX = true;
         stageEl.scrollLeft = Math.round(newMaxX / 2);
       } else {
+        const vx = target.viewX ?? stageEl.clientWidth / 2;
+        if (target.viewX !== null) centeredX = false;
         stageEl.scrollLeft = Math.round(
-          Math.min(newMaxX, Math.max(0, padLeft.value + target.x * cssScale.value - stageEl.clientWidth / 2)),
+          Math.min(newMaxX, Math.max(0, padLeft.value + target.x * cssScale.value - vx)),
         );
       }
       if (newMaxY === 0) {
@@ -561,8 +599,10 @@ function setZoom(next: number) {
         centeredY = true;
         stageEl.scrollTop = Math.round(newMaxY / 2);
       } else {
+        const vy = target.viewY ?? stageEl.clientHeight / 2;
+        if (target.viewY !== null) centeredY = false;
         stageEl.scrollTop = Math.round(
-          Math.min(newMaxY, Math.max(0, padTop.value + target.y * cssScale.value - stageEl.clientHeight / 2)),
+          Math.min(newMaxY, Math.max(0, padTop.value + target.y * cssScale.value - vy)),
         );
       }
       recordStage(stageEl);
@@ -572,10 +612,60 @@ function setZoom(next: number) {
   zoom.value = clamped;
 }
 
+/**
+ * Subtle detent when wheel-zooming across 100%: land on exact 1:1 and absorb a
+ * brief scroll budget before breaking through, while a fresh gesture leaves 1:1
+ * immediately.
+ */
+const WHEEL_DETENT_BUDGET = 35;
+const WHEEL_DETENT_IDLE_MS = 180;
+let detentRemaining = 0;
+let detentDir = 0;
+let detentLastTime = 0;
+
+function wheelZoom(dy: number, sensitivity: number, anchor?: { clientX: number; clientY: number }) {
+  const now = performance.now();
+  const dir = dy < 0 ? 1 : -1;
+  const absDy = Math.abs(dy);
+
+  if (zoom.value === 1 && detentRemaining > 0 && now - detentLastTime < WHEEL_DETENT_IDLE_MS && dir === detentDir) {
+    detentLastTime = now;
+    if (absDy <= detentRemaining) {
+      detentRemaining -= absDy;
+      return;
+    }
+    const leftover = (absDy - detentRemaining) * (dy < 0 ? -1 : 1);
+    detentRemaining = 0;
+    setZoom(zoom.value * Math.exp(-leftover * sensitivity), anchor);
+    return;
+  }
+
+  detentRemaining = 0;
+  const prev = zoom.value;
+  const next = prev * Math.exp(-dy * sensitivity);
+  const crossed = (prev < 1 && next >= 1) || (prev > 1 && next <= 1);
+  const nearUnit = prev !== 1 && Math.abs(next - 1) < 0.008 && (dir > 0 ? prev < 1 : prev > 1);
+  if (crossed || nearUnit) {
+    setZoom(1, anchor);
+    detentRemaining = WHEEL_DETENT_BUDGET;
+    detentDir = dir;
+    detentLastTime = now;
+    return;
+  }
+  setZoom(next, anchor);
+}
+
 function onWheel(event: WheelEvent) {
-  if (!(event.metaKey || event.ctrlKey)) return;
+  if (!(event.metaKey || event.ctrlKey || event.altKey)) return;
   event.preventDefault();
-  setZoom(zoom.value * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
+  if (event.deltaY === 0) return;
+  /* Normalize line/page wheel deltas to pixels, then scale exponentially so
+     trackpads (small deltas) and notched mice (large deltas) both feel smooth. */
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1;
+  const dy = Math.max(-100, Math.min(100, event.deltaY * unit));
+  const isPinch = isMac && event.ctrlKey && !event.metaKey && !event.altKey;
+  const sensitivity = isPinch ? 0.008 : 0.0025;
+  wheelZoom(dy, sensitivity, { clientX: event.clientX, clientY: event.clientY });
 }
 
 let resizeObserver: ResizeObserver | undefined;
@@ -1144,6 +1234,7 @@ function onToolbarAction(action: ToolbarAction) {
 /* ---- The zoom bar, here or floating below the window ---- */
 
 const zoomState = computed<ZoomState>(() => ({
+  zoom: zoom.value,
   percent: Math.round(zoom.value * 100),
   opening: opening.value,
   fit: fitMode.value,
@@ -1155,6 +1246,8 @@ const zoomState = computed<ZoomState>(() => ({
 function onZoomAction(action: ZoomAction) {
   if (action.type === "out") setZoom(zoom.value / 1.25);
   else if (action.type === "in") setZoom(zoom.value * 1.25);
+  else if (action.type === "set") setZoom(action.zoom);
+  else if (action.type === "wheel") wheelZoom(action.dy, 0.0025);
   else if (action.type === "actual") setZoom(1);
   else {
     fitMode.value = true;
@@ -1503,9 +1596,11 @@ onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("pointerdown", onWindowPointerDown, true);
   measureToolbars();
+  measureStage();
   resizeObserver = new ResizeObserver(() => {
     /* The tool column grows and shrinks as tools come and go. */
     measureToolbars();
+    measureStage();
     if (fitMode.value) fit();
     else centerStageScroll();
   });
@@ -1578,7 +1673,7 @@ onBeforeUnmount(() => {
       <ToolIsland v-if="!floating.tools" ref="toolIsland" :state="toolbarState" @action="onToolbarAction" />
     </div>
 
-    <div ref="stage" class="stage" :class="{ fitted: fitMode }" :style="stageStyle" @scroll="onStageScroll" @wheel="onWheel">
+    <div ref="stage" class="stage" :class="{ fitted: stageFits }" :style="stageStyle" @scroll="onStageScroll" @wheel="onWheel">
       <p v-if="loadError" class="muted">{{ loadError }}</p>
       <div
         v-else-if="image"
