@@ -7,6 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.9.1",
+    date: "December 12, 2026",
+    notes: [
+      "On macOS, capture overlays (Capture Area, Capture Window, and Scrolling Capture) and the Scrolling Capture border strips now disable macOS's default window open/close animation, so starting or ending a capture no longer causes the screen to briefly zoom in from the corners and flicker.",
+      "On macOS, clicking a tool in the floating toolbar no longer leaves a stuck hover outline on that button after switching tools or taking a new screenshot.",
+    ],
+  },
+  {
     version: "1.9.0",
     date: "December 10, 2026",
     notes: [

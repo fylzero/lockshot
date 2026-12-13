@@ -156,8 +156,11 @@ button {
   white-space: nowrap;
 }
 
-button:hover:not(:disabled),
-/* `data-pointer-over`: hover in a floating panel, worked out by pointerHover.ts. Pair it with any :hover a panel uses. */
+/* `data-pointer-over`: hover in a floating panel, worked out by pointerHover.ts.
+   Floating panels (.panel-page) ignore CSS :hover because WebKit latches :hover
+   onto whatever button was last clicked in a non-key accept_first_mouse window
+   and never clears it when the pointer leaves. `:where(...)` adds 0 specificity. */
+:where(:root:not(.panel-page)) button:hover:not(:disabled),
 button[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, currentColor 16%, transparent);
   border-color: color-mix(in srgb, currentColor 58%, transparent);
@@ -174,7 +177,7 @@ button.primary {
   color: #fff;
 }
 
-button.primary:hover:not(:disabled),
+:where(:root:not(.panel-page)) button.primary:hover:not(:disabled),
 button.primary[data-pointer-over]:not(:disabled) {
   background: var(--accent-strong);
   border-color: transparent;
@@ -641,7 +644,7 @@ button.link.open-folder {
 }
 
 .tool.active,
-.tool.active:hover:not(:disabled),
+:where(:root:not(.panel-page)) .tool.active:hover:not(:disabled),
 .tool.active[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -687,7 +690,7 @@ button.link.open-folder {
   cursor: pointer;
 }
 
-.color-chip:hover,
+:where(:root:not(.panel-page)) .color-chip:hover,
 .color-chip[data-pointer-over] {
   border-color: color-mix(in srgb, currentColor 58%, transparent);
 }
@@ -853,7 +856,7 @@ button.link.open-folder {
 }
 
 .menu-item.active,
-.menu-item.active:hover:not(:disabled),
+:where(:root:not(.panel-page)) .menu-item.active:hover:not(:disabled),
 .menu-item.active[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   border-color: transparent;
@@ -1086,7 +1089,8 @@ button.link.open-folder {
   transition: transform 0.1s ease, background-color 0.1s ease;
 }
 
-.zoom-slider:hover::-webkit-slider-thumb,
+:where(:root:not(.panel-page)) .zoom-slider:hover::-webkit-slider-thumb,
+.zoom-slider[data-pointer-over]::-webkit-slider-thumb,
 .zoom-slider:active::-webkit-slider-thumb {
   transform: scale(1.15);
   background: var(--accent-text);
@@ -1162,7 +1166,7 @@ button.link.open-folder {
   transition: transform 0.12s ease;
 }
 
-.file-badge.draggable:hover,
+:where(:root:not(.panel-page)) .file-badge.draggable:hover,
 .file-badge.draggable[data-pointer-over] {
   transform: translateY(-1px) scale(1.05);
 }

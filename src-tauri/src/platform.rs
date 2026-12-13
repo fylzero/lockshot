@@ -613,7 +613,7 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::NSScreen;
+    use objc2_app_kit::{NSScreen, NSWindowAnimationBehavior};
     use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
     /// NSScreenSaverWindowLevel
@@ -655,6 +655,9 @@ pub fn place_overlay(window: &tauri::WebviewWindow, display_id: u32, bounds: (i3
         };
         unsafe {
             mac_overlay_frame::allow_unconstrained(ns_window);
+            /* Disable macOS's default window open/close zoom animation so the
+            full-screen frozen overlay appears and disappears cleanly in place. */
+            let _: () = msg_send![ns_window, setAnimationBehavior: NSWindowAnimationBehavior::None];
             let behavior: usize = msg_send![ns_window, collectionBehavior];
             let _: () = msg_send![ns_window, setCollectionBehavior: behavior | OVERLAY_BEHAVIOR];
             /* Raise the level before setting the frame so AppKit never clamps below the menu bar. */
@@ -696,7 +699,7 @@ pub fn place_frame_strip(window: &tauri::WebviewWindow, x: i32, y: i32, width: i
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::NSScreen;
+    use objc2_app_kit::{NSScreen, NSWindowAnimationBehavior};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
     let target = window.clone();
@@ -721,6 +724,7 @@ pub fn place_frame_strip(window: &tauri::WebviewWindow, x: i32, y: i32, width: i
             NSSize::new(width as f64, height as f64),
         );
         unsafe {
+            let _: () = msg_send![ns_window, setAnimationBehavior: NSWindowAnimationBehavior::None];
             let _: () = msg_send![ns_window, setFrame: frame, display: true];
         }
     });
@@ -1268,6 +1272,7 @@ mod mac_cursor {
 pub async fn show_overlay_hidden(window: &tauri::WebviewWindow) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSWindowAnimationBehavior;
 
     let (tx, rx) = std::sync::mpsc::channel();
     let target = window.clone();
@@ -1277,6 +1282,10 @@ pub async fn show_overlay_hidden(window: &tauri::WebviewWindow) {
                 let ns_window = ns_window as *mut AnyObject;
                 if !ns_window.is_null() {
                     unsafe {
+                        let _: () = msg_send![
+                            ns_window,
+                            setAnimationBehavior: NSWindowAnimationBehavior::None
+                        ];
                         let _: () = msg_send![ns_window, setIgnoresMouseEvents: false];
                         let _: () = msg_send![ns_window, setAlphaValue: 0.0_f64];
                         let _: () = msg_send![ns_window, orderFrontRegardless];

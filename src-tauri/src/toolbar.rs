@@ -230,6 +230,16 @@ pub fn update(app: &AppHandle) -> Floating {
     floating
 }
 
+fn hide_panel(app: &AppHandle, label: &str, window: &WebviewWindow, was_shown: bool) {
+    #[cfg(target_os = "macos")]
+    if was_shown {
+        let _ = app.emit_to(label, POINTER_EVENT, (-1i32, -1i32));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, label, was_shown);
+    let _ = window.hide();
+}
+
 /**
  * Show the floating file icon's menu just left of the icon's paper, centered
  * on it, or hide it: when it's closed, or the icon isn't floating. Its window
@@ -245,7 +255,7 @@ fn update_menu(
 ) -> Option<Shown> {
     if !(wanted && cfg!(target_os = "macos")) {
         if let Some(window) = app.get_webview_window(MENU_LABEL) {
-            let _ = window.hide();
+            hide_panel(app, MENU_LABEL, &window, was.is_some());
         }
         return None;
     }
@@ -282,7 +292,7 @@ fn update_menu(
             Some(next)
         }
         None => {
-            let _ = window.hide();
+            hide_panel(app, MENU_LABEL, &window, was.is_some());
             None
         }
     }
@@ -550,7 +560,7 @@ fn update_panel(
 
     if !(wanted && mac) {
         if let Some(window) = app.get_webview_window(panel.label()) {
-            let _ = window.hide();
+            hide_panel(app, panel.label(), &window, layout.shown.is_some());
         }
         return (false, None);
     }
@@ -582,7 +592,7 @@ fn update_panel(
             (true, Some(next))
         }
         _ => {
-            let _ = window.hide();
+            hide_panel(app, panel.label(), &window, layout.shown.is_some());
             (false, None)
         }
     }

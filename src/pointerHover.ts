@@ -11,8 +11,11 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
  * for the pointer's position in each floating window:
  *
  * - The element under the pointer and its ancestors get `data-pointer-over`,
- *   which styles.css pairs with :hover wherever a floating panel uses it. An
- *   attribute, not a class, because Vue overwrites bound class lists.
+ *   which styles.css uses in place of :hover inside `.panel-page` windows
+ *   (clicking a button in a non-key `accept_first_mouse` window latches
+ *   WebKit's native :hover onto that button and never clears it when the
+ *   pointer leaves). An attribute, not a class, because Vue overwrites bound
+ *   class lists.
  * - Elements the pointer enters or leaves receive synthetic mouseenter and
  *   mouseleave events, which drive hover menus like the Format submenu.
  * - WebKit's own trusted mouseenter/mouseleave are suppressed in capture phase
