@@ -399,13 +399,11 @@ mod tests {
 
     #[test]
     fn parses_file_urls_in_cli_args() {
-        let args = vec![
-            "lockshot".into(),
-            "file:///tmp/my%20screenshot.png".into(),
-            "".into(),
-        ];
+        let expected = std::env::temp_dir().join("my screenshot.png");
+        let url = tauri::Url::from_file_path(&expected).unwrap().to_string();
+        assert!(url.contains("my%20screenshot.png"));
+        let args = vec!["lockshot".into(), url, "".into()];
         let files = cli_files(&args, None);
-        assert_eq!(files.len(), 1);
-        assert!(files[0].ends_with("my screenshot.png"));
+        assert_eq!(files, vec![expected]);
     }
 }
