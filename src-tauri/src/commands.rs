@@ -272,8 +272,8 @@ pub fn release_capture(app: AppHandle, id: String) {
 }
 
 #[tauri::command]
-pub fn latest_capture(app: AppHandle) -> Option<CaptureReady> {
-    capture::latest(&app)
+pub fn pending_captures(app: AppHandle) -> Vec<CaptureReady> {
+    capture::take_pending(&app)
 }
 
 #[derive(Deserialize)]

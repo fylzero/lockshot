@@ -142,13 +142,15 @@ onMounted(async () => {
   } catch (err) {
     showToast(`Could not load settings: ${errorMessage(err)}`, "error");
   }
-  /* A capture or route requested before this page finished loading. */
-  if (!captures.value.length) {
-    const latest = await api.latestCapture().catch(() => null);
-    if (latest) openCapture(latest);
+  /* Captures or routes requested before this page finished loading. */
+  const pendingCaptures = await api.pendingCaptures().catch(() => []);
+  let lastOpenedId: string | null = null;
+  for (const cap of pendingCaptures) {
+    lastOpenedId = openCapture(cap).id;
   }
   const pending = await api.takePendingRoute().catch(() => null);
   if (pending) void router.push(pending);
+  else if (lastOpenedId) void router.push(`/editor/${lastOpenedId}`);
   /*
    * Look for a newer release now and every few hours. The tab bar shows an
    * icon; the prompt opens when the window is in front, and a notification

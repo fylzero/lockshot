@@ -158,8 +158,8 @@ export function installMock() {
       case "set_hotkey":
         settings = { ...settings, hotkeys: { ...settings.hotkeys, [a.action]: a.accelerator } };
         return settings;
-      case "latest_capture":
-        return location.hash.includes("empty") ? null : { id: "sample", width: 1600, height: 1000 };
+      case "pending_captures":
+        return location.hash.includes("empty") ? [] : [{ id: "sample", width: 1600, height: 1000 }];
       case "screens":
         return ["Built-in Retina Display", "DELL U2720Q"];
       case "reregister_hotkeys":

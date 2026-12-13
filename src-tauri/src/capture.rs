@@ -66,7 +66,8 @@ pub struct CaptureState {
     session: Mutex<Option<Session>>,
     /// Finished captures the editor can load, by id.
     images: Mutex<HashMap<String, Arc<RgbaImage>>>,
-    latest: Mutex<Option<String>>,
+    /// Captures waiting to be opened if the editor page has not mounted yet.
+    pending: Mutex<Vec<String>>,
     names: Mutex<HashMap<String, String>>,
 }
 
@@ -201,12 +202,15 @@ pub fn store(
      * guards against tabs that never say so; screenshots are large.
      */
     if images.len() >= 32 {
-        let latest = state.latest.lock().unwrap().clone();
-        images.retain(|key, _| Some(key) == latest.as_ref());
+        let pending = state.pending.lock().unwrap().clone();
+        images.retain(|key, _| pending.contains(key));
     }
     images.insert(id.clone(), Arc::new(image));
     if latest {
-        *state.latest.lock().unwrap() = Some(id);
+        let mut pending = state.pending.lock().unwrap();
+        if !pending.contains(&id) {
+            pending.push(id);
+        }
     }
     ready
 }
@@ -227,14 +231,32 @@ fn deliver(app: &AppHandle, image: RgbaImage, name: Option<String>) {
     open_stored(app, ready);
 }
 
-/// Open a stored capture in a new editor tab.
-pub fn open_stored(app: &AppHandle, ready: CaptureReady) {
-    *app.state::<CaptureState>().latest.lock().unwrap() = Some(ready.id.clone());
-    /* The page opens a new editor tab for it once the window is up. */
+/// Open one or more stored captures in editor tabs, bringing the window forward once.
+pub fn open_stored_many(app: &AppHandle, readies: Vec<CaptureReady>) {
+    if readies.is_empty() {
+        return;
+    }
+    {
+        let state = app.state::<CaptureState>();
+        let mut pending = state.pending.lock().unwrap();
+        for ready in &readies {
+            if !pending.contains(&ready.id) {
+                pending.push(ready.id.clone());
+            }
+        }
+    }
+    /* The page opens an editor tab for each once the window is up. */
     let handle = app.clone();
     crate::show_main_then(app, None, move || {
-        let _ = handle.emit_to("main", "capture-ready", ready);
+        for ready in readies {
+            let _ = handle.emit_to("main", "capture-ready", ready);
+        }
     });
+}
+
+/// Open a stored capture in a new editor tab.
+pub fn open_stored(app: &AppHandle, ready: CaptureReady) {
+    open_stored_many(app, vec![ready]);
 }
 
 /// The whole monitor under the pointer, straight to the editor.
@@ -275,6 +297,43 @@ pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> 
         .filter(|stem| !stem.is_empty());
     deliver(app, image, name);
     Ok(())
+}
+
+/// Load one or more image files from disk into editor tabs (from OS "Open With",
+/// double-clicking an associated file, or CLI arguments).
+pub fn open_files(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut readies = Vec::new();
+        let mut errors = Vec::new();
+        for path in paths {
+            match crate::export::read_image(&path) {
+                Ok(image) => {
+                    let name = path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .filter(|stem| !stem.is_empty());
+                    readies.push(store(&app, image, name, true));
+                }
+                Err(err) => errors.push(err),
+            }
+        }
+        if !readies.is_empty() {
+            open_stored_many(&app, readies);
+            if !errors.is_empty() {
+                let _ = app.emit_to("main", "capture-error", errors.join(" "));
+            }
+        } else if !errors.is_empty() {
+            let msg = errors.join(" ");
+            let handle = app.clone();
+            crate::show_main_then(&app, None, move || {
+                let _ = handle.emit_to("main", "capture-error", msg);
+            });
+        }
+    });
 }
 
 /**
@@ -715,24 +774,26 @@ pub fn release(app: &AppHandle, id: &str) {
     let state = app.state::<CaptureState>();
     state.images.lock().unwrap().remove(id);
     state.names.lock().unwrap().remove(id);
-    let mut latest = state.latest.lock().unwrap();
-    if latest.as_deref() == Some(id) {
-        *latest = None;
-    }
+    state.pending.lock().unwrap().retain(|item| item != id);
 }
 
-pub fn latest(app: &AppHandle) -> Option<CaptureReady> {
+/// Captures opened before the editor page finished loading, cleared once read.
+pub fn take_pending(app: &AppHandle) -> Vec<CaptureReady> {
     let state = app.state::<CaptureState>();
-    let id = state.latest.lock().unwrap().clone()?;
+    let ids = std::mem::take(&mut *state.pending.lock().unwrap());
     let images = state.images.lock().unwrap();
-    let image = images.get(&id)?;
-    let name = state.names.lock().unwrap().get(&id).cloned();
-    Some(CaptureReady {
-        width: image.width(),
-        height: image.height(),
-        name,
-        id,
-    })
+    let names = state.names.lock().unwrap();
+    ids.into_iter()
+        .filter_map(|id| {
+            let image = images.get(&id)?;
+            Some(CaptureReady {
+                width: image.width(),
+                height: image.height(),
+                name: names.get(&id).cloned(),
+                id,
+            })
+        })
+        .collect()
 }
 
 /// Decode %XX escapes; anything malformed is kept as is.

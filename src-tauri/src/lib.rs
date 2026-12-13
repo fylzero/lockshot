@@ -98,6 +98,49 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
     })
 }
 
+/// Image file paths passed on the command line (e.g. from OS file associations
+/// on Windows/Linux or `lockshot photo.png`). Ignores flags unless after `--`,
+/// accepts `file://` URLs, and resolves relative paths against `cwd`.
+fn cli_files(args: &[String], cwd: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    let mut after_double_dash = false;
+    let mut files = Vec::new();
+    for arg in args.iter().skip(1) {
+        if arg.is_empty() {
+            continue;
+        }
+        if !after_double_dash {
+            if arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if arg.starts_with('-') {
+                continue;
+            }
+        }
+        let path = if arg.starts_with("file://") {
+            match tauri::Url::parse(arg)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+            {
+                Some(path) => path,
+                None => continue,
+            }
+        } else {
+            let p = std::path::PathBuf::from(arg);
+            if p.is_relative() {
+                match cwd.filter(|dir| !dir.as_os_str().is_empty()) {
+                    Some(dir) => dir.join(p),
+                    None => p,
+                }
+            } else {
+                p
+            }
+        };
+        files.push(path);
+    }
+    files
+}
+
 /// Run a hotkey or tray action. Captures run off the event loop so a slow
 /// grab of several monitors never stalls the UI.
 pub fn run_action(app: &AppHandle, action: &str) {
@@ -135,11 +178,17 @@ pub fn run() {
         .menu(menu::build)
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
     builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             /* A second launch hands its arguments to the running copy. */
-            match cli_action(&args) {
-                Some(action) => run_action(app, action),
-                None => show_main(app, None),
+            if let Some(action) = cli_action(&args) {
+                run_action(app, action);
+            } else {
+                let files = cli_files(&args, Some(std::path::Path::new(&cwd)));
+                if !files.is_empty() {
+                    capture::open_files(app, files);
+                } else {
+                    show_main(app, None);
+                }
             }
         }))
         .plugin(tauri_plugin_notification::init())
@@ -204,8 +253,11 @@ pub fn run() {
             });
             /* First launch, or a hotkey that could not be claimed, needs the window. */
             let args: Vec<String> = std::env::args().collect();
+            let files = cli_files(&args, None);
             if let Some(action) = cli_action(&args) {
                 run_action(&handle, action);
+            } else if !files.is_empty() {
+                capture::open_files(&handle, files);
             } else if first_run {
                 show_main(&handle, Some("/"));
             } else if !errors.is_empty() {
@@ -250,7 +302,7 @@ pub fn run() {
             commands::overlay_show,
             commands::overlay_reveal,
             commands::cancel_area,
-            commands::latest_capture,
+            commands::pending_captures,
             commands::release_capture,
             commands::save_image,
             commands::arm_drag,
@@ -290,6 +342,16 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
                 api.prevent_exit();
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                let files: Vec<std::path::PathBuf> = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .collect();
+                if !files.is_empty() {
+                    capture::open_files(_app, files);
+                }
+            }
             #[cfg(all(target_os = "macos", debug_assertions))]
             tauri::RunEvent::Ready => {
                 platform::set_dev_display_name(&_app.package_info().name);
@@ -303,4 +365,47 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{cli_action, cli_files};
+
+    #[test]
+    fn parses_cli_files_and_ignores_flags() {
+        let args: Vec<String> = [
+            "lockshot",
+            "-psn_0_12345",
+            "--unknown",
+            "photo.png",
+            "--",
+            "-dashed.jpg",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let cwd = Path::new("/tmp/shots");
+        assert_eq!(
+            cli_files(&args, Some(cwd)),
+            vec![
+                PathBuf::from("/tmp/shots/photo.png"),
+                PathBuf::from("/tmp/shots/-dashed.jpg"),
+            ]
+        );
+        assert_eq!(cli_action(&args), None);
+    }
+
+    #[test]
+    fn parses_file_urls_in_cli_args() {
+        let args = vec![
+            "lockshot".into(),
+            "file:///tmp/my%20screenshot.png".into(),
+            "".into(),
+        ];
+        let files = cli_files(&args, None);
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with("my screenshot.png"));
+    }
 }
