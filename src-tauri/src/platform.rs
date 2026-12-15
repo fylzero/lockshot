@@ -1583,13 +1583,12 @@ mod mac_window_drag {
                         });
                     } else if event_num > 0 {
                         /* Also record presses on child panels (e.g. the floating top bar)
-                           so dragging the floating bar drags the editor and all panels together. */
+                        so dragging the floating bar drags the editor and all panels together. */
                         let event_win: *mut AnyObject = unsafe { msg_send![event_ref, window] };
                         if !event_win.is_null() {
                             let parent: *mut AnyObject =
                                 unsafe { msg_send![&*event_win, parentWindow] };
-                            let main_ptr =
-                                (&*main_window as *const NSWindow) as *mut AnyObject;
+                            let main_ptr = (&*main_window as *const NSWindow) as *mut AnyObject;
                             if parent == main_ptr {
                                 let child = unsafe { &*(event_win as *const NSWindow) };
                                 let frame = child.frame();

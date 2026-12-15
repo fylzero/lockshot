@@ -246,7 +246,7 @@ pub fn open_stored_many(app: &AppHandle, readies: Vec<CaptureReady>) {
         }
     }
     /* Deliver captures and mark editor panels wanted before showing main so
-       neither Home nor traffic lights flicker while switching to the editor. */
+    neither Home nor traffic lights flicker while switching to the editor. */
     for ready in &readies {
         let _ = app.emit_to("main", "capture-ready", ready);
     }

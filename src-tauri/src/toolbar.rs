@@ -261,7 +261,10 @@ pub fn topbar_editing(app: AppHandle, editing: bool, refocus_main: bool) {
 /// onto the main thread otherwise. Avoiding redundant `dispatch_async` calls
 /// keeps panel framing/attachment atomic during `performWindowDragWithEvent:`.
 #[cfg(target_os = "macos")]
-fn on_main_sync_or_async(window: &WebviewWindow, f: impl FnOnce(objc2::MainThreadMarker) + Send + 'static) {
+fn on_main_sync_or_async(
+    window: &WebviewWindow,
+    f: impl FnOnce(objc2::MainThreadMarker) + Send + 'static,
+) {
     if let Some(mtm) = objc2::MainThreadMarker::new() {
         f(mtm);
     } else {
@@ -901,7 +904,7 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
         Panel::Top => {
             let y = at.y - GAP - height;
             /* Keep the transparent shadow padding above the pill below the menu bar too,
-               so macOS never clamps the child window downward over the editor. */
+            so macOS never clamps the child window downward over the editor. */
             if y - EDGE_MARGIN.max(layout.origin.1) < top || width > right - left {
                 return None;
             }
