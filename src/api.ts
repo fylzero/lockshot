@@ -65,8 +65,11 @@ export const api = {
     invoke<SystemShortcut[]>("set_system_screenshot_shortcuts", { ids, enabled }),
   takePendingRoute: () => invoke<string | null>("take_pending_route"),
   hideMain: () => invoke<void>("hide_main"),
-  /** The editor is (or isn't) showing a capture; says which of its panels float beside the window. */
-  toolbarWant: (want: boolean) => invoke<Floating>("toolbar_want", { want }),
+  /** The editor is (or isn't) showing a capture (`want`) or floating-bar view (`top`); says which panels float. */
+  toolbarWant: (want: boolean, top = want) => invoke<Floating>("toolbar_want", { want, top }),
+  /** Temporarily allow keyboard focus on the floating top bar while renaming a tab. */
+  topbarEditing: (editing: boolean, refocusMain = false) =>
+    invoke<void>("topbar_editing", { editing, refocusMain }),
   toastPending: () => invoke<SaveToast | null>("toast_pending"),
   toastDismiss: (id: string) => invoke<void>("toast_dismiss", { id }),
   toastEdit: (id: string) => invoke<void>("toast_edit", { id }),

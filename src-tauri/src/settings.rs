@@ -114,6 +114,9 @@ pub struct Settings {
     /// Open every capture at 1:1, even one too big for the window. Off, a
     /// capture opens at 1:1 if it fits and is shrunk to fit if it does not.
     pub always_actual_size: bool,
+    /// Keep each capture open in its own tab. Off, taking or opening a new
+    /// screenshot replaces the current one.
+    pub multiple_tabs: bool,
     pub theme: String,
     /// Where toasts show in the window: "top-left", "middle-center",
     /// "bottom-right" and so on, nine in all.
@@ -158,11 +161,12 @@ impl Default for Settings {
             editor_screen: String::new(),
             resize_window_to_capture: true,
             always_actual_size: false,
+            multiple_tabs: true,
             theme: "system".into(),
             toast_position: "bottom-left".into(),
-            opacity: 0.05,
-            blur: 30,
-            background_color: "#ffffff".into(),
+            opacity: 0.8,
+            blur: 4,
+            background_color: "#dedede".into(),
             gutter: 0,
             onboarded: false,
             setup_step: String::new(),
@@ -198,11 +202,16 @@ pub fn load(app: &AppHandle) -> Settings {
     settings
 }
 
-/// Settings saved by 1.5.0 hold its appearance defaults (30% opacity, 4px
-/// blur, the theme's background). Move anyone still on all three to the
-/// current defaults; a changed value means it was chosen, so it stays.
+/// Settings saved on earlier appearance defaults (1.5.0: 30% opacity, 4px blur,
+/// theme background; or 1.6–1.10: 5% opacity, 30px blur, white) move to the
+/// current defaults; any customized combination stays untouched.
 fn migrate_appearance(settings: &mut Settings) -> bool {
-    if settings.opacity != 0.3 || settings.blur != 4 || !settings.background_color.is_empty() {
+    let was_v1_5 =
+        settings.opacity == 0.3 && settings.blur == 4 && settings.background_color.is_empty();
+    let was_v1_6 = settings.opacity == 0.05
+        && settings.blur == 30
+        && settings.background_color.eq_ignore_ascii_case("#ffffff");
+    if !was_v1_5 && !was_v1_6 {
         return false;
     }
     let defaults = Settings::default();
@@ -426,10 +435,19 @@ mod tests {
     fn migrates_the_old_appearance_defaults() {
         let mut old = from_json(r#"{ "opacity": 0.3, "blur": 4, "backgroundColor": "" }"#).unwrap();
         assert!(migrate_appearance(&mut old));
-        assert_eq!(old.opacity, 0.05);
-        assert_eq!(old.blur, 30);
-        assert_eq!(old.background_color, "#ffffff");
+        assert_eq!(old.opacity, 0.8);
+        assert_eq!(old.blur, 4);
+        assert_eq!(old.background_color, "#dedede");
         assert!(!migrate_appearance(&mut old));
+
+        let mut prev =
+            from_json(r##"{ "opacity": 0.05, "blur": 30, "backgroundColor": "#ffffff" }"##)
+                .unwrap();
+        assert!(migrate_appearance(&mut prev));
+        assert_eq!(prev.opacity, 0.8);
+        assert_eq!(prev.blur, 4);
+        assert_eq!(prev.background_color, "#dedede");
+        assert!(!migrate_appearance(&mut prev));
 
         let mut chosen =
             from_json(r#"{ "opacity": 0.3, "blur": 10, "backgroundColor": "" }"#).unwrap();

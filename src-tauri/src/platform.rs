@@ -1454,20 +1454,96 @@ mod mac_window_drag {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::Message;
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
-    use objc2_foundation::NSRect;
-    use tauri::WebviewWindow;
+    use objc2::{class, msg_send, MainThreadMarker, Message};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSScreen, NSWindow};
+    use objc2_foundation::{NSPoint, NSRect};
+    use tauri::{AppHandle, WebviewWindow};
 
     struct MainPress {
         event: Retained<NSEvent>,
+        window_num: isize,
         frame: NSRect,
         at: Instant,
+        is_child: bool,
+    }
+
+    struct ChildDrag {
+        app: AppHandle,
+        main: Retained<NSWindow>,
+        start_mouse: NSPoint,
+        start_frame: NSRect,
+        local_monitor: Option<Retained<AnyObject>>,
+        global_monitor: Option<Retained<AnyObject>>,
     }
 
     thread_local! {
         static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         static LAST_PRESS: RefCell<Option<MainPress>> = const { RefCell::new(None) };
+        static CHILD_DRAG: RefCell<Option<ChildDrag>> = const { RefCell::new(None) };
+    }
+
+    fn end_child_drag() {
+        let Some(drag) = CHILD_DRAG.with(|slot| slot.borrow_mut().take()) else {
+            return;
+        };
+        // SAFETY: called on the main thread with live monitor handles from NSEvent.
+        unsafe {
+            if let Some(m) = drag.local_monitor {
+                let _: () = msg_send![class!(NSEvent), removeMonitor: &*m];
+            }
+            if let Some(m) = drag.global_monitor {
+                let _: () = msg_send![class!(NSEvent), removeMonitor: &*m];
+            }
+            let closed_hand: *mut AnyObject = msg_send![class!(NSCursor), closedHandCursor];
+            let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+            if !closed_hand.is_null() && current == closed_hand {
+                let arrow: *mut AnyObject = msg_send![class!(NSCursor), arrowCursor];
+                if !arrow.is_null() {
+                    let _: () = msg_send![arrow, set];
+                }
+            }
+        }
+        crate::toolbar::update(&drag.app);
+    }
+
+    fn step_child_drag() {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        if NSEvent::pressedMouseButtons() & 1 == 0 {
+            end_child_drag();
+            return;
+        }
+        let state = CHILD_DRAG.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|drag| (drag.main.clone(), drag.start_mouse, drag.start_frame))
+        });
+        let Some((main, start_mouse, start_frame)) = state else {
+            return;
+        };
+        let cur = NSEvent::mouseLocation();
+        let mut origin = NSPoint::new(
+            start_frame.origin.x + (cur.x - start_mouse.x),
+            start_frame.origin.y + (cur.y - start_mouse.y),
+        );
+        /* Keep the editor's top edge below the menu bar on the pointer's screen. */
+        for screen in NSScreen::screens(mtm) {
+            let f = screen.frame();
+            if cur.x >= f.origin.x
+                && cur.x <= f.origin.x + f.size.width
+                && cur.y >= f.origin.y
+                && cur.y <= f.origin.y + f.size.height
+            {
+                let vis = screen.visibleFrame();
+                let max_y = vis.origin.y + vis.size.height - start_frame.size.height;
+                if origin.y > max_y {
+                    origin.y = max_y;
+                }
+                break;
+            }
+        }
+        main.setFrameOrigin(origin);
     }
 
     fn same_rect(a: NSRect, b: NSRect) -> bool {
@@ -1491,19 +1567,44 @@ mod mac_window_drag {
             };
             let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
                 let event_ref = unsafe { event.as_ref() };
-                let win_num = main_window.windowNumber();
-                if win_num > 0
-                    && event_ref.r#type() == NSEventType::LeftMouseDown
-                    && event_ref.windowNumber() == win_num
-                {
-                    let frame = main_window.frame();
-                    LAST_PRESS.with(|slot| {
-                        *slot.borrow_mut() = Some(MainPress {
-                            event: event_ref.retain(),
-                            frame,
-                            at: Instant::now(),
+                if event_ref.r#type() == NSEventType::LeftMouseDown {
+                    let main_num = main_window.windowNumber();
+                    let event_num = event_ref.windowNumber();
+                    if main_num > 0 && event_num == main_num {
+                        let frame = main_window.frame();
+                        LAST_PRESS.with(|slot| {
+                            *slot.borrow_mut() = Some(MainPress {
+                                event: event_ref.retain(),
+                                window_num: event_num,
+                                frame,
+                                at: Instant::now(),
+                                is_child: false,
+                            });
                         });
-                    });
+                    } else if event_num > 0 {
+                        /* Also record presses on child panels (e.g. the floating top bar)
+                           so dragging the floating bar drags the editor and all panels together. */
+                        let event_win: *mut AnyObject = unsafe { msg_send![event_ref, window] };
+                        if !event_win.is_null() {
+                            let parent: *mut AnyObject =
+                                unsafe { msg_send![&*event_win, parentWindow] };
+                            let main_ptr =
+                                (&*main_window as *const NSWindow) as *mut AnyObject;
+                            if parent == main_ptr {
+                                let child = unsafe { &*(event_win as *const NSWindow) };
+                                let frame = child.frame();
+                                LAST_PRESS.with(|slot| {
+                                    *slot.borrow_mut() = Some(MainPress {
+                                        event: event_ref.retain(),
+                                        window_num: event_num,
+                                        frame,
+                                        at: Instant::now(),
+                                        is_child: true,
+                                    });
+                                });
+                            }
+                        }
+                    }
                 }
                 event.as_ptr()
             });
@@ -1518,42 +1619,112 @@ mod mac_window_drag {
         });
     }
 
-    pub fn start(window: &WebviewWindow) {
-        let target = window.clone();
-        let _ = window.run_on_main_thread(move || {
+    pub fn start(app: &AppHandle, main: &WebviewWindow, caller: &WebviewWindow) {
+        let app_handle = app.clone();
+        let main_target = main.clone();
+        let caller_target = caller.clone();
+        let _ = main.run_on_main_thread(move || {
             if NSEvent::pressedMouseButtons() & 1 == 0 {
                 LAST_PRESS.with(|slot| *slot.borrow_mut() = None);
                 return;
             }
-            if target.is_fullscreen().unwrap_or(false) {
+            if main_target.is_fullscreen().unwrap_or(false) {
                 return;
             }
-            let Ok(ptr) = target.ns_window() else {
+            let (Ok(main_ptr), Ok(caller_ptr)) =
+                (main_target.ns_window(), caller_target.ns_window())
+            else {
                 return;
             };
-            let Some(ns_window) = (unsafe { Retained::retain(ptr as *mut NSWindow) }) else {
+            let (Some(main_ns), Some(caller_ns)) = (
+                unsafe { Retained::retain(main_ptr as *mut NSWindow) },
+                unsafe { Retained::retain(caller_ptr as *mut NSWindow) },
+            ) else {
                 return;
             };
-            if !ns_window.isVisible() {
+            if !main_ns.isVisible() {
                 return;
             }
             let Some(press) = LAST_PRESS.with(|slot| slot.borrow_mut().take()) else {
                 return;
             };
-            let frame = ns_window.frame();
-            let win_num = ns_window.windowNumber();
-            if win_num <= 0
-                || press.at.elapsed() > Duration::from_millis(500)
-                || press.event.windowNumber() != win_num
-                || !same_rect(press.frame, frame)
+            let caller_frame = caller_ns.frame();
+            let caller_num = caller_ns.windowNumber();
+            if caller_num <= 0
+                || press.at.elapsed() > Duration::from_secs(5)
+                || press.window_num != caller_num
+                || !same_rect(press.frame, caller_frame)
             {
                 return;
             }
             let loc = press.event.locationInWindow();
-            if loc.x < 0.0 || loc.y < 0.0 || loc.x > frame.size.width || loc.y > frame.size.height {
+            if loc.x < 0.0
+                || loc.y < 0.0
+                || loc.x > caller_frame.size.width
+                || loc.y > caller_frame.size.height
+            {
                 return;
             }
-            ns_window.performWindowDragWithEvent(&press.event);
+            if !press.is_child {
+                main_ns.performWindowDragWithEvent(&press.event);
+                crate::toolbar::update(&app_handle);
+                return;
+            }
+            /*
+             * Dragging from the floating top bar: track LeftMouseDragged/Up
+             * non-blockingly via NSEvent monitors so the main run loop flushes
+             * every frame live at 120Hz (blocking inside run_on_main_thread
+             * defers CoreAnimation commits until mouse-up).
+             */
+            end_child_drag();
+            // SAFETY: running on the main thread; show closed-hand while dragging the bar.
+            unsafe {
+                let closed_hand: *mut AnyObject = msg_send![class!(NSCursor), closedHandCursor];
+                if !closed_hand.is_null() {
+                    let _: () = msg_send![closed_hand, set];
+                }
+            }
+            let start_mouse = NSEvent::mouseLocation();
+            let start_frame = main_ns.frame();
+
+            let local_handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+                let event_ref = unsafe { event.as_ref() };
+                match event_ref.r#type() {
+                    NSEventType::LeftMouseDragged => {
+                        step_child_drag();
+                        std::ptr::null_mut()
+                    }
+                    NSEventType::LeftMouseUp => {
+                        end_child_drag();
+                        event.as_ptr()
+                    }
+                    _ => event.as_ptr(),
+                }
+            });
+            let global_handler = RcBlock::new(move |event: NonNull<NSEvent>| {
+                let event_ref = unsafe { event.as_ref() };
+                match event_ref.r#type() {
+                    NSEventType::LeftMouseDragged => step_child_drag(),
+                    NSEventType::LeftMouseUp => end_child_drag(),
+                    _ => {}
+                }
+            });
+            let mask = NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
+            let local_monitor = unsafe {
+                NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local_handler)
+            };
+            let global_monitor =
+                NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global_handler);
+            CHILD_DRAG.with(|slot| {
+                *slot.borrow_mut() = Some(ChildDrag {
+                    app: app_handle,
+                    main: main_ns,
+                    start_mouse,
+                    start_frame,
+                    local_monitor,
+                    global_monitor,
+                });
+            });
         });
     }
 }
@@ -1567,15 +1738,23 @@ pub fn install_window_drag(window: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn install_window_drag(_window: &tauri::WebviewWindow) {}
 
-/// Begin dragging the main window from its verified `LeftMouseDown` event.
+/// Begin dragging the main window from a verified `LeftMouseDown` event on `main` or a child panel.
 #[cfg(target_os = "macos")]
-pub fn start_window_drag(window: &tauri::WebviewWindow) {
-    mac_window_drag::start(window);
+pub fn start_window_drag(
+    app: &tauri::AppHandle,
+    main: &tauri::WebviewWindow,
+    caller: &tauri::WebviewWindow,
+) {
+    mac_window_drag::start(app, main, caller);
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn start_window_drag(window: &tauri::WebviewWindow) {
-    let _ = window.start_dragging();
+pub fn start_window_drag(
+    _app: &tauri::AppHandle,
+    main: &tauri::WebviewWindow,
+    _caller: &tauri::WebviewWindow,
+) {
+    let _ = main.start_dragging();
 }
 
 /**

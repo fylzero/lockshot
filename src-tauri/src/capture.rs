@@ -245,13 +245,13 @@ pub fn open_stored_many(app: &AppHandle, readies: Vec<CaptureReady>) {
             }
         }
     }
-    /* The page opens an editor tab for each once the window is up. */
-    let handle = app.clone();
-    crate::show_main_then(app, None, move || {
-        for ready in readies {
-            let _ = handle.emit_to("main", "capture-ready", ready);
-        }
-    });
+    /* Deliver captures and mark editor panels wanted before showing main so
+       neither Home nor traffic lights flicker while switching to the editor. */
+    for ready in &readies {
+        let _ = app.emit_to("main", "capture-ready", ready);
+    }
+    crate::toolbar::prepare_capture(app);
+    crate::show_main(app, None);
 }
 
 /// Open a stored capture in a new editor tab.

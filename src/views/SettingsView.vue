@@ -25,9 +25,9 @@ const scrollPageLimits = computed(() =>
 );
 
 /* Window opacity, Background blur, Background color, and Gutter. */
-const DEFAULT_OPACITY = 0.05;
-const DEFAULT_BLUR = 30;
-const DEFAULT_BACKGROUND = "#ffffff";
+const DEFAULT_OPACITY = 0.8;
+const DEFAULT_BLUR = 4;
+const DEFAULT_BACKGROUND = "#dedede";
 const DEFAULT_GUTTER = 0;
 /* macOS takes a blur radius; Windows only has its on/off Acrylic blur; Linux has none. */
 const blurSupported = isMac || isWindows;
@@ -60,6 +60,8 @@ function setToastPosition(position: ToastPosition) {
 
 const SECTIONS = [
   { id: "general", label: "General", icon: "settings" },
+  { id: "capture", label: "Capture", icon: "area" },
+  { id: "scrolling", label: "Scrolling", icon: "scroll" },
   { id: "appearance", label: "Appearance", icon: "appearance" },
   { id: "hotkeys", label: "Hotkeys", icon: "keyboard" },
   { id: "permissions", label: "Permissions", icon: "shield" },
@@ -295,12 +297,112 @@ const EDITOR_KEYS = [
     </nav>
 
     <div class="settings-body" :class="{ fill: section === 'json' }">
-      <!-- General -->
+      <div class="settings-inner">
+        <!-- General -->
       <template v-if="section === 'general'">
         <h2>General</h2>
-        <p class="muted">Where captures go and what they're called.</p>
+        <p class="muted">How the editor opens and Lockshot runs in the background.</p>
 
         <div class="card">
+          <div class="card-title">Editor</div>
+          <div class="row">
+            <div class="row-label">
+              Open the editor on
+              <small>Lockshot always opens on the desktop you're on. Pick a screen to keep it there; if that screen is unplugged it opens where you captured.</small>
+            </div>
+            <div class="row-control">
+              <select v-model="settings.editorScreen" @change="saveSettingsSoon">
+                <option value="">The screen you captured on</option>
+                <option v-for="screen in screenOptions" :key="screen.value" :value="screen.value">{{ screen.label }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Resize the window to each capture
+              <small>The window grows or shrinks to show a capture or opened image at 1:1, up to the size of the screen.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.resizeWindowToCapture" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Always open captures at 1:1
+              <small>Show every pixel at its real size and scroll to see the rest. Off, a capture opens at 1:1 when it fits and is shrunk to fit when it doesn't.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.alwaysActualSize" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Allow multiple screenshots in tabs
+              <small>Keep each capture open in its own tab. Off, taking or opening a new screenshot replaces the current one.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.multipleTabs" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">App</div>
+          <div class="row">
+            <div class="row-label">
+              Launch at login
+              <small>Start Lockshot in the {{ env.os === 'macos' ? 'menu bar' : 'tray' }} so the hotkeys work right away.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.launchAtLogin" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div v-if="env.os === 'macos'" class="row">
+            <div class="row-label">
+              Keep running in the background
+              <small>⌘Q closes the window and leaves Lockshot in the menu bar so the hotkeys keep working. Quit from the menu bar icon to stop it.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.keepRunningInBackground" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Check for updates automatically
+              <small>Looks for a new version when Lockshot starts and every few hours. You get a notification when one is ready, and Lockshot asks before installing it.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.autoCheckUpdates" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Settings file
+              <small>{{ env.settingsPath }}</small>
+            </div>
+            <div class="row-control">
+              <button @click="api.revealSettingsFile().catch((e) => showToast(errorMessage(e), 'error'))">
+                Show in {{ fileManagerName }}
+              </button>
+              <button @click="router.push('/settings/json')">Edit JSON</button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- Capture -->
+      <template v-else-if="section === 'capture'">
+        <h2>Capture</h2>
+        <p class="muted">Where captures go, what they're called, and quick-save behavior.</p>
+
+        <div class="card">
+          <div class="card-title">Saving</div>
           <div class="row">
             <div class="row-label">
               Save folder
@@ -352,9 +454,20 @@ const EDITOR_KEYS = [
               {{ t.token }}
             </button>
           </div>
+          <div class="row">
+            <div class="row-label">
+              Copy every capture to the clipboard
+              <small>Paste straight into chat or docs without saving. Also applies to saves without editing.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.copyOnCapture" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
         </div>
 
         <div class="card">
+          <div class="card-title">Save without editing</div>
           <div class="row">
             <div class="row-label">
               Save without editing
@@ -384,9 +497,14 @@ const EDITOR_KEYS = [
             </div>
           </div>
         </div>
+      </template>
+
+      <!-- Scrolling -->
+      <template v-else-if="section === 'scrolling'">
+        <h2>Scrolling capture</h2>
+        <p class="muted">How Scrolling Capture steps through long pages and chat threads.</p>
 
         <div class="card">
-          <div class="card-title">Scrolling capture</div>
           <div class="row">
             <div class="row-label">
               Direction
@@ -450,93 +568,6 @@ const EDITOR_KEYS = [
             </label>
           </div>
         </div>
-
-        <div class="card">
-          <div class="row">
-            <div class="row-label">
-              Launch at login
-              <small>Start Lockshot in the {{ env.os === 'macos' ? 'menu bar' : 'tray' }} so the hotkeys work right away.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.launchAtLogin" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div v-if="env.os === 'macos'" class="row">
-            <div class="row-label">
-              Keep running in the background
-              <small>⌘Q closes the window and leaves Lockshot in the menu bar so the hotkeys keep working. Quit from the menu bar icon to stop it.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.keepRunningInBackground" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Check for updates automatically
-              <small>Looks for a new version when Lockshot starts and every few hours. You get a notification when one is ready, and Lockshot asks before installing it.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.autoCheckUpdates" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Open the editor on
-              <small>Lockshot always opens on the desktop you're on. Pick a screen to keep it there; if that screen is unplugged it opens where you captured.</small>
-            </div>
-            <div class="row-control">
-              <select v-model="settings.editorScreen" @change="saveSettingsSoon">
-                <option value="">The screen you captured on</option>
-                <option v-for="screen in screenOptions" :key="screen.value" :value="screen.value">{{ screen.label }}</option>
-              </select>
-            </div>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Resize the window to each capture
-              <small>The window grows or shrinks to show a capture or opened image at 1:1, up to the size of the screen.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.resizeWindowToCapture" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Always open captures at 1:1
-              <small>Show every pixel at its real size and scroll to see the rest. Off, a capture opens at 1:1 when it fits and is shrunk to fit when it doesn't.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.alwaysActualSize" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Copy every capture to the clipboard
-              <small>Paste straight into chat or docs without saving. Also applies to saves without editing.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.copyOnCapture" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Settings file
-              <small>{{ env.settingsPath }}</small>
-            </div>
-            <div class="row-control">
-              <button @click="api.revealSettingsFile().catch((e) => showToast(errorMessage(e), 'error'))">
-                Show in {{ fileManagerName }}
-              </button>
-              <button @click="router.push('/settings/json')">Edit JSON</button>
-            </div>
-          </div>
-        </div>
       </template>
 
       <!-- Appearance -->
@@ -573,7 +604,7 @@ const EDITOR_KEYS = [
           <div class="row">
             <div class="row-label">
               Background color
-              <small>Behind the image in the editor. Reset goes back to white.</small>
+              <small>Behind the image in the editor. Reset goes back to #dedede.</small>
             </div>
             <div class="row-control">
               <label class="color-chip" title="Pick a color">
@@ -823,6 +854,7 @@ const EDITOR_KEYS = [
           <JsonEditor v-model="json" :error-line="jsonErrorLine" />
         </div>
       </template>
+      </div>
     </div>
   </div>
 </template>

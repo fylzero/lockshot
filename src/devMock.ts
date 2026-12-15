@@ -114,11 +114,12 @@ export function installMock() {
     editorScreen: "",
     resizeWindowToCapture: true,
     alwaysActualSize: false,
+    multipleTabs: true,
     theme: "system",
     toastPosition: "bottom-left",
-    opacity: 0.05,
-    blur: 30,
-    backgroundColor: "#ffffff",
+    opacity: 0.8,
+    blur: 4,
+    backgroundColor: "#dedede",
     gutter: 0,
     onboarded: !location.hash.includes("setup"),
     setupStep: "",
@@ -191,8 +192,9 @@ export function installMock() {
         return null;
       /* The browser has no floating toolbar window: the tools stay in the editor. */
       case "toolbar_want":
-        return { tools: false, zoom: false, file: false };
+        return { tools: false, zoom: false, file: false, top: false };
       case "toolbar_layout":
+      case "topbar_editing":
         return null;
       case "plugin:dialog|open":
         return "/Users/demo/Pictures/Sample.png";

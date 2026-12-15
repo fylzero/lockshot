@@ -1,7 +1,7 @@
 //! The editor's panels floating in windows of their own beside the editor
 //! window (macOS): the tool column just left of it and the file icon just
-//! right of it, both centered top to bottom, and the zoom bar just below it,
-//! centered left to right.
+//! right of it, both centered top to bottom, the zoom bar just below it and
+//! the top bar just above it, both centered left to right.
 //!
 //! Each floats while the editor shows a capture and there is room for it on
 //! that screen. It goes back inside the editor when the editor is maximized,
@@ -11,8 +11,9 @@
 //!
 //! Each window is a child of the editor's, so macOS moves it along with the
 //! editor in the same frame; resizing the editor re-centers it. They never
-//! take the keyboard, so shortcuts keep going to the editor, and they take the
-//! first click even while Lockshot is in the background.
+//! take the keyboard (except briefly while renaming a tab in the top bar), so
+//! shortcuts keep going to the editor, and they take the first click even
+//! while Lockshot is in the background.
 
 use std::sync::Mutex;
 
@@ -41,10 +42,12 @@ pub enum Panel {
     Zoom,
     /// The draggable file icon, right of the editor.
     File,
+    /// The slim floating tab/utility bar, above the editor.
+    Top,
 }
 
 impl Panel {
-    const ALL: [Panel; 3] = [Panel::Tools, Panel::Zoom, Panel::File];
+    const ALL: [Panel; 4] = [Panel::Tools, Panel::Zoom, Panel::File, Panel::Top];
 
     fn index(self) -> usize {
         self as usize
@@ -56,6 +59,7 @@ impl Panel {
             Panel::Tools => "toolbar",
             Panel::Zoom => "zoombar",
             Panel::File => "filebar",
+            Panel::Top => "topbar",
         }
     }
 
@@ -64,6 +68,7 @@ impl Panel {
             Panel::Tools => "Lockshot Tools",
             Panel::Zoom => "Lockshot Zoom",
             Panel::File => "Lockshot File",
+            Panel::Top => "Lockshot Top Bar",
         }
     }
 }
@@ -74,14 +79,16 @@ pub struct Floating {
     tools: bool,
     zoom: bool,
     file: bool,
+    top: bool,
 }
 
 impl Floating {
-    fn of(panels: &[Layout; 3]) -> Floating {
+    fn of(panels: &[Layout; 4]) -> Floating {
         Floating {
             tools: panels[Panel::Tools.index()].floating,
             zoom: panels[Panel::Zoom.index()].floating,
             file: panels[Panel::File.index()].floating,
+            top: panels[Panel::Top.index()].floating,
         }
     }
 }
@@ -91,9 +98,11 @@ pub struct ToolbarState(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    /// The editor is showing a capture, so it has panels to show.
-    wanted: bool,
-    panels: [Layout; 3],
+    /// The editor is showing a capture, so it has tools/zoom/file panels to show.
+    wanted_editor: bool,
+    /// The window wants the floating top bar (captures, Settings, Change Log).
+    wanted_top: bool,
+    panels: [Layout; 4],
     /// The floating file icon's menu, while open: its window's size, and
     /// where the menu's right middle is in it, in points.
     menu: Option<MenuLayout>,
@@ -118,6 +127,9 @@ struct Layout {
     /// open over the editor, so a menu of the file icon's grows its window to
     /// the left and up, around the icon.
     origin: (f64, f64),
+    /// Optional sub-rect `(origin, size)` inside the window that shows an
+    /// open-hand cursor on hover (e.g. the floating top bar's drag handle).
+    drag_handle: Option<((f64, f64), (f64, f64))>,
     /// Where the window was last put, relative to the editor's top left, and
     /// its size, while it is showing. macOS carries it along with the editor,
     /// so while this holds there is nothing to move.
@@ -140,13 +152,30 @@ impl Shown {
     }
 }
 
-/// Whether the editor wants its panels (it is showing a capture). Returns
-/// which of them float.
+/// Mark editor panels and the floating top bar as wanted before `show_main`
+/// runs for a new capture, so `toolbar::update` never briefly un-hides traffic
+/// lights while the page switches from `/idle` to `/editor/<id>`.
+pub fn prepare_capture(app: &AppHandle) {
+    if let Some(state) = app.try_state::<ToolbarState>() {
+        let mut s = state.0.lock().unwrap();
+        s.wanted_editor = true;
+        s.wanted_top = true;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        set_traffic_lights_hidden(&main, true);
+    }
+}
+
+/// Whether the editor wants its side/bottom panels (`want`, while showing a
+/// capture) and the floating top bar (`top`, for captures, Settings and Change
+/// Log). Returns which of them float.
 #[tauri::command]
-pub fn toolbar_want(app: AppHandle, want: bool) -> Floating {
+pub fn toolbar_want(app: AppHandle, want: bool, top: Option<bool>) -> Floating {
     {
         let state = app.state::<ToolbarState>();
-        state.0.lock().unwrap().wanted = want;
+        let mut s = state.0.lock().unwrap();
+        s.wanted_editor = want;
+        s.wanted_top = top.unwrap_or(want);
     }
     update(&app)
 }
@@ -160,7 +189,11 @@ pub fn toolbar_layout(
     island: (f64, f64),
     content: (f64, f64),
     origin: (f64, f64),
+    drag_handle: Option<((f64, f64), (f64, f64))>,
 ) {
+    if island.0 <= 0.0 || island.1 <= 0.0 {
+        return;
+    }
     {
         let state = app.state::<ToolbarState>();
         let mut state = state.0.lock().unwrap();
@@ -168,6 +201,7 @@ pub fn toolbar_layout(
         layout.island = island;
         layout.content = content;
         layout.origin = origin;
+        layout.drag_handle = drag_handle;
     }
     update(&app);
 }
@@ -182,6 +216,75 @@ pub fn file_menu_layout(app: AppHandle, layout: Option<MenuLayout>) {
     update(&app);
 }
 
+/// Allow the floating top bar to take keyboard focus while renaming a tab,
+/// then drop focusability again so editor shortcuts keep going to main.
+#[tauri::command]
+pub fn topbar_editing(app: AppHandle, editing: bool, refocus_main: bool) {
+    if let Some(topbar) = app.get_webview_window(Panel::Top.label()) {
+        let _ = topbar.set_focusable(editing);
+        if editing {
+            let _ = topbar.set_focus();
+        }
+    }
+    if !editing && refocus_main {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_focus();
+        }
+    }
+}
+
+/// Run `f` immediately when already on the macOS main thread, or dispatch it
+/// onto the main thread otherwise. Avoiding redundant `dispatch_async` calls
+/// keeps panel framing/attachment atomic during `performWindowDragWithEvent:`.
+#[cfg(target_os = "macos")]
+fn on_main_sync_or_async(window: &WebviewWindow, f: impl FnOnce(objc2::MainThreadMarker) + Send + 'static) {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        f(mtm);
+    } else {
+        let _ = window.run_on_main_thread(move || {
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                f(mtm);
+            }
+        });
+    }
+}
+
+/// Hide macOS's standard window buttons (close/minimize/zoom) whenever the slim
+/// top bar is active (captures, Settings, Change Log — whether floating or
+/// docked inside), and show them on Home/Onboarding where the full tab bar shows.
+#[cfg(target_os = "macos")]
+pub fn set_traffic_lights_hidden(main: &WebviewWindow, hidden: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+
+    let target = main.clone();
+    on_main_sync_or_async(main, move |_mtm| {
+        let Ok(ptr) = target.ns_window() else {
+            return;
+        };
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: live NSWindow owned by Tauri, touched only on the main thread.
+        unsafe {
+            let ns_window = &*(ptr as *const AnyObject);
+            // NSWindowCloseButton = 0, NSWindowMiniaturizeButton = 1, NSWindowZoomButton = 2
+            for kind in 0usize..3 {
+                let button: *mut AnyObject = msg_send![ns_window, standardWindowButton: kind];
+                if !button.is_null() {
+                    let currently: Bool = msg_send![&*button, isHidden];
+                    if currently.as_bool() != hidden {
+                        let _: () = msg_send![&*button, setHidden: Bool::new(hidden)];
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_traffic_lights_hidden(_main: &WebviewWindow, _hidden: bool) {}
+
 /// Float each panel beside the editor or bring it back inside, after anything
 /// that could change which: the editor moving, resizing, showing or hiding,
 /// or a page asking. Returns which float.
@@ -189,21 +292,29 @@ pub fn update(app: &AppHandle) -> Floating {
     let Some(state) = app.try_state::<ToolbarState>() else {
         return Floating::default();
     };
-    let (wanted, layouts) = {
+    let (wanted_editor, wanted_top, layouts) = {
         let state = state.0.lock().unwrap();
-        (state.wanted, state.panels)
+        (state.wanted_editor, state.wanted_top, state.panels)
     };
     let main = app.get_webview_window("main");
     let mut next = layouts;
     for panel in Panel::ALL {
         let layout = &mut next[panel.index()];
-        let (floating, shown) = update_panel(app, main.as_ref(), panel, wanted, layout);
+        let panel_wanted = if panel == Panel::Top {
+            wanted_top
+        } else {
+            wanted_editor
+        };
+        let (floating, shown) = update_panel(app, main.as_ref(), panel, panel_wanted, layout);
         layout.floating = floating;
         layout.shown = shown;
     }
 
     let floating = Floating::of(&next);
     let was = Floating::of(&layouts);
+    if let Some(main) = main.as_ref() {
+        set_traffic_lights_hidden(main, wanted_top);
+    }
     {
         let mut state = state.0.lock().unwrap();
         for panel in Panel::ALL {
@@ -216,7 +327,13 @@ pub fn update(app: &AppHandle) -> Floating {
         let state = state.0.lock().unwrap();
         (state.menu, state.menu_shown)
     };
-    let menu_shown = update_menu(app, main.as_ref(), wanted, &next[Panel::File.index()], menu);
+    let menu_shown = update_menu(
+        app,
+        main.as_ref(),
+        wanted_editor,
+        &next[Panel::File.index()],
+        menu,
+    );
     state.0.lock().unwrap().menu_shown = menu_shown;
     LAYOUT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if menu_shown.is_some() || next.iter().any(|layout| layout.shown.is_some()) {
@@ -237,6 +354,9 @@ fn hide_panel(app: &AppHandle, label: &str, window: &WebviewWindow, was_shown: b
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (app, label, was_shown);
+    if label == Panel::Top.label() {
+        let _ = window.set_focusable(false);
+    }
     let _ = window.hide();
 }
 
@@ -285,7 +405,7 @@ fn update_menu(
             if !was.is_some_and(|was| was.same(&next)) {
                 set_frame(&window, at, next.size);
                 if was.is_none() {
-                    let _ = window.show();
+                    order_front(&window);
                     attach(main, &window);
                 }
             }
@@ -302,29 +422,30 @@ fn update_menu(
 static FOLLOW_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Bumped whenever floating panels open, hide, move or resize so stationary pointers re-evaluate.
 static LAYOUT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Whether we currently hold the open-hand cursor for the floating file icon.
+/// Whether we currently hold the open-hand cursor for a draggable floating handle
+/// (the file icon or the top bar's drag handle).
 #[cfg(target_os = "macos")]
-static FILE_CURSOR_ACTIVE: std::sync::atomic::AtomicBool =
+static HAND_CURSOR_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 fn stop_following(app: &AppHandle) {
     FOLLOW_TOKEN.store(0, std::sync::atomic::Ordering::Release);
     #[cfg(target_os = "macos")]
-    if FILE_CURSOR_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
-        let _ = app.run_on_main_thread(|| update_file_cursor(false));
+    if HAND_CURSOR_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+        let _ = app.run_on_main_thread(|| update_hand_cursor(false));
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
 }
 
 /**
- * Show the open-hand (grab) cursor while hovering the floating file icon, and
- * restore the arrow when leaving it. WebKit doesn't apply CSS cursors in
- * non-key windows, so AppKit sets the cursor directly to highlight drag
- * capability (issue #55).
+ * Show the open-hand (grab) cursor while hovering a draggable handle in a
+ * floating panel (the file icon or the top bar's drag grip), and restore the
+ * arrow when leaving it. WebKit doesn't apply CSS cursors in non-key windows,
+ * so AppKit sets the cursor directly to highlight drag capability (issue #55).
  */
 #[cfg(target_os = "macos")]
-fn update_file_cursor(over_file: bool) {
+fn update_hand_cursor(over_handle: bool) {
     use std::sync::atomic::Ordering;
 
     use objc2::runtime::{AnyObject, Bool};
@@ -340,7 +461,7 @@ fn update_file_cursor(over_file: bool) {
             msg_send![ns_app, isActive]
         };
         if !active.as_bool() {
-            FILE_CURSOR_ACTIVE.store(false, Ordering::Release);
+            HAND_CURSOR_ACTIVE.store(false, Ordering::Release);
             return;
         }
         /* Don't fight AppKit's drag cursor while a mouse button is held down. */
@@ -349,12 +470,12 @@ fn update_file_cursor(over_file: bool) {
         }
         let open_hand: *mut AnyObject = msg_send![class!(NSCursor), openHandCursor];
         let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
-        if over_file {
+        if over_handle {
             if !open_hand.is_null() && current != open_hand {
                 let _: () = msg_send![open_hand, set];
             }
-            FILE_CURSOR_ACTIVE.store(true, Ordering::Release);
-        } else if FILE_CURSOR_ACTIVE.swap(false, Ordering::AcqRel)
+            HAND_CURSOR_ACTIVE.store(true, Ordering::Release);
+        } else if HAND_CURSOR_ACTIVE.swap(false, Ordering::AcqRel)
             && !open_hand.is_null()
             && current == open_hand
         {
@@ -396,7 +517,7 @@ fn follow_pointer(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let in_flight = Arc::new(AtomicBool::new(false));
-        let last_sent = Arc::new(Mutex::new([None::<(i32, i32)>; 4]));
+        let last_sent = Arc::new(Mutex::new([None::<(i32, i32)>; 5]));
         let mut last_tick: Option<(i32, i32, u64)> = None;
 
         while FOLLOW_TOKEN.load(Ordering::Acquire) == token {
@@ -432,15 +553,16 @@ fn follow_pointer(app: &AppHandle) {
                 };
                 let mouse = NSEvent::mouseLocation();
                 let top = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(mouse, 0, mtm);
-                let (visible, file_rect) = showing(&app_main);
+                let (visible, file_rect, top_drag_rect) = showing(&app_main);
                 let all_labels = [
                     Panel::Tools.label(),
                     Panel::Zoom.label(),
                     Panel::File.label(),
+                    Panel::Top.label(),
                     MENU_LABEL,
                 ];
                 let mut sent = last_sent_main.lock().unwrap();
-                let mut over_file = false;
+                let mut over_hand = false;
                 for (idx, &label) in all_labels.iter().enumerate() {
                     if !visible.contains(&label) {
                         sent[idx] = None;
@@ -480,12 +602,17 @@ fn follow_pointer(app: &AppHandle) {
                         if occluded {
                             (-1, -1)
                         } else {
-                            if label == Panel::File.label() {
-                                if let Some(((ox, oy), (iw, ih))) = file_rect {
-                                    let (x, y) = (lx as f64, ly as f64);
-                                    if x >= ox && x < ox + iw && y >= oy && y < oy + ih {
-                                        over_file = true;
-                                    }
+                            let hit_rect = if label == Panel::File.label() {
+                                file_rect
+                            } else if label == Panel::Top.label() {
+                                top_drag_rect
+                            } else {
+                                None
+                            };
+                            if let Some(((ox, oy), (iw, ih))) = hit_rect {
+                                let (x, y) = (lx as f64, ly as f64);
+                                if x >= ox && x < ox + iw && y >= oy && y < oy + ih {
+                                    over_hand = true;
                                 }
                             }
                             (lx, ly)
@@ -498,7 +625,7 @@ fn follow_pointer(app: &AppHandle) {
                         let _ = app_main.emit_to(label, POINTER_EVENT, next);
                     }
                 }
-                update_file_cursor(over_file);
+                update_hand_cursor(over_hand);
             });
             if dispatched.is_err() {
                 in_flight.store(false, Ordering::Release);
@@ -512,14 +639,14 @@ fn follow_pointer(app: &AppHandle) {
 fn follow_pointer(_app: &AppHandle) {}
 
 #[cfg(target_os = "macos")]
-type FileRect = ((f64, f64), (f64, f64));
+type HandleRect = ((f64, f64), (f64, f64));
 
-/// The floating windows showing now, by label, plus the file icon's own rect
-/// `(origin, size)` inside `filebar` when it is showing.
+/// The floating windows showing now, by label, plus the draggable handle rects
+/// inside `filebar` and `topbar` when they are showing.
 #[cfg(target_os = "macos")]
-fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<FileRect>) {
+fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<HandleRect>, Option<HandleRect>) {
     let Some(state) = app.try_state::<ToolbarState>() else {
-        return (Vec::new(), None);
+        return (Vec::new(), None, None);
     };
     let state = state.0.lock().unwrap();
     let mut labels: Vec<&'static str> = Panel::ALL
@@ -532,7 +659,9 @@ fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<FileRect>) {
     }
     let file = &state.panels[Panel::File.index()];
     let file_rect = file.shown.map(|_| (file.origin, file.island));
-    (labels, file_rect)
+    let top = &state.panels[Panel::Top.index()];
+    let top_drag_rect = top.shown.and(top.drag_handle);
+    (labels, file_rect, top_drag_rect)
 }
 
 /// The editor window's top left, in points.
@@ -582,12 +711,12 @@ fn update_panel(
              * frame behind, so leave it be unless it has to sit somewhere else
              * on the editor.
              */
-            if !layout.shown.is_some_and(|was| was.same(&next)) {
+            let in_sync = layout.shown.is_some_and(|was| was.same(&next))
+                && panel_matches(main, &window, (x, y), next.size);
+            if !in_sync {
                 set_frame(&window, (x, y), next.size);
-                if layout.shown.is_none() {
-                    let _ = window.show();
-                    attach(main, &window);
-                }
+                order_front(&window);
+                attach(main, &window);
             }
             (true, Some(next))
         }
@@ -667,6 +796,18 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
                 (at.y + (size.height - height) / 2.0).clamp(top, bottom - height),
             )
         }
+        Panel::Top => {
+            let y = at.y - GAP - height;
+            /* Keep the transparent shadow padding above the pill below the menu bar too,
+               so macOS never clamps the child window downward over the editor. */
+            if y - EDGE_MARGIN.max(layout.origin.1) < top || width > right - left {
+                return None;
+            }
+            (
+                (at.x + (size.width - width) / 2.0).clamp(left, right - width),
+                y,
+            )
+        }
     };
     Some(Spot {
         x,
@@ -693,7 +834,6 @@ struct Spot {
 fn set_frame(window: &WebviewWindow, at: (f64, f64), size: (f64, f64)) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
-    use objc2::MainThreadMarker;
     use objc2_app_kit::NSScreen;
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -701,11 +841,8 @@ fn set_frame(window: &WebviewWindow, at: (f64, f64), size: (f64, f64)) {
         return;
     };
     let ns_window = ns_window as usize;
-    let _ = window.run_on_main_thread(move || {
+    on_main_sync_or_async(window, move |mtm| {
         let ns_window = ns_window as *mut AnyObject;
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
         if ns_window.is_null() {
             return;
         }
@@ -731,6 +868,89 @@ fn set_frame(window: &WebviewWindow, at: (f64, f64), size: (f64, f64)) {
     let _ = window.set_position(tauri::LogicalPosition::new(at.0, at.1));
 }
 
+/// Show a floating panel without disturbing the main window's key/drag state.
+#[cfg(target_os = "macos")]
+fn order_front(window: &WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window as usize;
+    on_main_sync_or_async(window, move |_mtm| {
+        let ns_window = ns_window as *mut AnyObject;
+        if ns_window.is_null() {
+            return;
+        }
+        // SAFETY: live NSWindow on the main thread.
+        unsafe {
+            let _: () = msg_send![ns_window, orderFront: std::ptr::null::<AnyObject>()];
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn order_front(window: &WebviewWindow) {
+    let _ = window.show();
+}
+
+/// True when `window` is visible, still attached as a child of `main`, and
+/// sitting at the exact expected `(at, size)` frame.
+#[cfg(target_os = "macos")]
+fn panel_matches(
+    main: &WebviewWindow,
+    window: &WebviewWindow,
+    at: (f64, f64),
+    size: (f64, f64),
+) -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2_app_kit::{NSScreen, NSWindow};
+
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return true;
+    };
+    let (Ok(parent), Ok(child)) = (main.ns_window(), window.ns_window()) else {
+        return false;
+    };
+    if parent.is_null() || child.is_null() {
+        return false;
+    }
+    let Some(primary) = NSScreen::screens(mtm).iter().next() else {
+        return false;
+    };
+    let flip = primary.frame().size.height;
+    let expected_y = flip - at.1 - size.1;
+    // SAFETY: live NSWindows inspected on the main thread.
+    unsafe {
+        let child_obj = child as *mut AnyObject;
+        let visible: Bool = msg_send![child_obj, isVisible];
+        if !visible.as_bool() {
+            return false;
+        }
+        let current_parent: *mut AnyObject = msg_send![child_obj, parentWindow];
+        if current_parent != parent as *mut AnyObject {
+            return false;
+        }
+        let frame = (&*(child as *const NSWindow)).frame();
+        (frame.origin.x - at.0).abs() < 1.0
+            && (frame.origin.y - expected_y).abs() < 1.0
+            && (frame.size.width - size.0).abs() < 1.0
+            && (frame.size.height - size.1).abs() < 1.0
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn panel_matches(
+    _main: &WebviewWindow,
+    _window: &WebviewWindow,
+    _at: (f64, f64),
+    _size: (f64, f64),
+) -> bool {
+    true
+}
+
 /**
  * Make a panel a child of the editor's window again. macOS moves a child
  * window with its parent, in the same frame, but hiding a child detaches it,
@@ -747,8 +967,7 @@ fn attach(main: &WebviewWindow, window: &WebviewWindow) {
         return;
     };
     let (parent, child) = (parent as usize, child as usize);
-    /* Queued after the show, on the main thread, where AppKit wants it. */
-    let _ = window.run_on_main_thread(move || {
+    on_main_sync_or_async(window, move |_mtm| {
         let (parent, child) = (parent as *mut AnyObject, child as *mut AnyObject);
         if parent.is_null() || child.is_null() {
             return;

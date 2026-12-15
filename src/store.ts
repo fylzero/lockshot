@@ -71,18 +71,18 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** A capture open in an editor tab, with the file name it was given. */
-export type CaptureDoc = CaptureReady & { name: string; takenAt: Date };
+/** A capture open in an editor tab, with the file name and export format it uses. */
+export type CaptureDoc = CaptureReady & { name: string; takenAt: Date; format: ExportFormat };
 
 /** Which of the editor's panels float in windows beside it (macOS, set by Rust) instead of sitting inside. */
-export const floating = ref<Floating>({ tools: false, zoom: false, file: false });
+export const floating = ref<Floating>({ tools: false, zoom: false, file: false, top: false });
 
 let floatingSync: Promise<void> = Promise.resolve();
 
-/** Ask Rust whether the editor's panels should float, keeping `floating` in sync. */
-export function syncFloating(want: boolean) {
+/** Ask Rust whether the editor's panels and floating top bar should float, keeping `floating` in sync. */
+export function syncFloating(want: boolean, top = want) {
   floatingSync = api
-    .toolbarWant(want)
+    .toolbarWant(want, top)
     .then((next) => {
       floating.value = next;
     })
@@ -167,20 +167,40 @@ watch(
   },
 );
 
+watch(
+  () => settings.value?.multipleTabs,
+  (allowed) => {
+    if (allowed !== false || captures.value.length <= 1) return;
+    /* Keep the most recent capture and release the rest when tabs are turned off. */
+    const keep = captures.value[captures.value.length - 1];
+    for (const prev of captures.value) {
+      if (prev.id !== keep.id) void api.releaseCapture(prev.id).catch(() => undefined);
+    }
+    captures.value = [keep];
+  },
+);
+
 /** The name a capture gets from the file name template in Settings, stamped with when it was taken. */
 export function defaultCaptureName(capture: CaptureReady & { takenAt: Date }) {
   return formatFilename(settings.value?.filenameTemplate ?? "", capture.takenAt, capture);
 }
 
-/** Add a capture as a new editor tab (or return the one already open). */
+/** Add a capture as a new editor tab (or replace existing captures when multiple tabs are off). */
 export function openCapture(ready: CaptureReady): CaptureDoc {
   const existing = captures.value.find((c) => c.id === ready.id);
   if (existing) return existing;
+  if (settings.value?.multipleTabs === false) {
+    for (const prev of captures.value) {
+      void api.releaseCapture(prev.id).catch(() => undefined);
+    }
+    captures.value = [];
+  }
   const takenAt = new Date();
   const doc: CaptureDoc = {
     ...ready,
     takenAt,
     name: ready.name || defaultCaptureName({ ...ready, takenAt }),
+    format: settings.value?.format ?? "png",
   };
   captures.value.push(doc);
   return doc;

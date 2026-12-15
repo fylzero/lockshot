@@ -128,6 +128,11 @@
   transform: none;
 }
 
+.floating-panel .top-bar-island {
+  position: relative;
+  transform: none;
+}
+
 html,
 body,
 #app {
@@ -255,13 +260,15 @@ a {
 /* ---- App shell ---- */
 
 .shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   background: var(--bg);
 }
 
-/* An editor tab leaves the window clear for the stage's see-through background. */
+/* An editor tab (or hidden /idle resting state) leaves the window clear. */
+.shell.idle,
 .shell:has(> .content.editor-active) {
   background: transparent;
 }
@@ -916,7 +923,8 @@ button.link.open-folder {
  */
 .see-through .canvas-wrap,
 .see-through .zoom-controls,
-.see-through .tool-island {
+.see-through .tool-island,
+.see-through .top-bar-island {
   box-shadow: none;
 }
 
@@ -1329,12 +1337,17 @@ button.link.open-folder {
   padding: 1.5rem 2rem 3rem;
 }
 
-.settings-body h2 {
+.settings-inner {
+  width: min(52rem, 100%);
+  margin: 0 auto;
+}
+
+.settings-inner h2 {
   margin: 0 0 0.25rem;
   font-size: 1.15rem;
 }
 
-.settings-body > p {
+.settings-inner > p {
   margin: 0 0 1.25rem;
 }
 
@@ -1344,6 +1357,13 @@ button.link.open-folder {
   flex-direction: column;
   overflow: hidden;
   padding-bottom: 1.5rem;
+}
+
+.settings-body.fill .settings-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .json-head {
@@ -1482,7 +1502,8 @@ button.link.open-folder {
   padding: 0.75rem 1rem;
 }
 
-.row + .row {
+.row + .row,
+.token-list + .row {
   border-top: 1px solid var(--border);
 }
 
@@ -2007,17 +2028,295 @@ button.tab-version.active:hover:not(:disabled) {
 }
 
 .tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--muted);
-  padding: 0 0.15rem;
   border-radius: 4px;
   line-height: 1;
+}
+
+.tab-close svg {
+  width: 0.72rem;
+  height: 0.72rem;
+  stroke-width: 2;
 }
 
 .tab-close:hover {
   background: var(--bg-active);
   color: var(--text);
+}
+
+/* ---- Floating / docked editor top bar ---- */
+
+.top-bar-island {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.2rem 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 18px var(--shadow);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.top-bar-island.docked {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: calc(100% - 24px);
+}
+
+.top-bar-dock-strip {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0.45rem 0.75rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.top-bar-island.inline {
+  max-width: 100%;
+  box-shadow: none;
+}
+
+.top-bar-drag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.6rem;
+  color: var(--muted);
+  opacity: 0.65;
+  cursor: grab;
+  border-radius: 5px;
+}
+
+:where(:root:not(.panel-page)) .top-bar-drag:hover,
+.top-bar-drag[data-pointer-over] {
+  opacity: 1;
+  color: var(--text);
+}
+
+.top-bar-drag svg {
+  width: 0.65rem;
+  height: 0.9rem;
+}
+
+.top-bar-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.top-bar-tab {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0.35rem;
+  height: 1.65rem;
+  padding: 0 0.45rem;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+:where(:root:not(.panel-page)) .top-bar-tab:hover,
+.top-bar-tab[data-pointer-over] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.top-bar-tab.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.top-bar-tab-icon {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex-shrink: 0;
+  stroke-width: 1.5;
+  opacity: 0.85;
+}
+
+.top-bar-tab-title {
+  flex-shrink: 0;
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+
+.top-bar-tab-title.tab-rename {
+  max-width: none;
+  overflow: visible;
+}
+
+.top-bar-tab-close,
+button.top-bar-tab-close:active {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  border-radius: 4px;
+  line-height: 1;
+}
+
+.top-bar-tab-close svg {
+  width: 0.72rem;
+  height: 0.72rem;
+  stroke-width: 2;
+}
+
+:where(:root:not(.panel-page)) button.top-bar-tab-close:hover:not(:disabled),
+button.top-bar-tab-close[data-pointer-over]:not(:disabled) {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.menu-pop.top-bar-context-menu {
+  z-index: 65;
+  min-width: 13.5rem;
+}
+
+.top-bar-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 1.15rem;
+  margin: 0 0.1rem;
+  background: var(--border);
+}
+
+.top-bar-tools {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0.1rem;
+}
+
+.top-bar-tool,
+button.top-bar-tool:active {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.65rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+:where(:root:not(.panel-page)) button.top-bar-tool:hover:not(:disabled),
+button.top-bar-tool[data-pointer-over]:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.top-bar-tool.active,
+:where(:root:not(.panel-page)) button.top-bar-tool.active:hover:not(:disabled),
+button.top-bar-tool.active[data-pointer-over]:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent-text);
+}
+
+.top-bar-tool.update {
+  color: var(--accent);
+}
+
+.top-bar-tool svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  stroke-width: 1.5;
+}
+
+.top-bar-tool svg.tab-tool-dots {
+  fill: currentColor;
+  stroke: none;
+}
+
+.top-bar-tool svg.tab-tool-github {
+  width: 0.9rem;
+  height: 0.9rem;
+  fill: currentColor;
+  stroke: none;
+}
+
+.top-bar-version,
+button.top-bar-version:active {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0;
+  height: 1.65rem;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+:where(:root:not(.panel-page)) button.top-bar-version:hover:not(:disabled),
+button.top-bar-version[data-pointer-over]:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.top-bar-version.active,
+:where(:root:not(.panel-page)) button.top-bar-version.active:hover:not(:disabled),
+button.top-bar-version.active[data-pointer-over]:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent-text);
+}
+
+/* In the floating top panel window, align the ⋮ menu on the left edge of its trigger so it only grows right and down (never clipping the transparent window's left edge). */
+.floating-top .menu-pop.top-bar-menu-pop {
+  left: 0;
+  right: auto;
 }
 
 /* ---- Change log ---- */
@@ -2411,13 +2710,15 @@ button.tab-tool.update:hover:not(:disabled) {
 }
 
 /* Renaming a capture in its tab: the field grows with the name, in the tab's own type. */
-.tab-title.tab-rename {
+.tab-title.tab-rename,
+.top-bar-tab-title.tab-rename {
   display: inline-grid;
   /* Outset by the field's padding and border, so the name stays put and the tab keeps its height. */
   margin: calc(-0.1rem - 1px) calc(-0.3rem - 1px);
 }
 
-.tab-title.tab-rename::after {
+.tab-title.tab-rename::after,
+.top-bar-tab-title.tab-rename::after {
   content: attr(data-value) " ";
   grid-area: 1 / 1;
   visibility: hidden;
@@ -2426,7 +2727,8 @@ button.tab-tool.update:hover:not(:disabled) {
   border: 1px solid transparent;
 }
 
-.tab-title.tab-rename input {
+.tab-title.tab-rename input,
+.top-bar-tab-title.tab-rename input {
   grid-area: 1 / 1;
   width: 100%;
   min-width: 4rem;

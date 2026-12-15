@@ -1,5 +1,5 @@
 import type { RedactMode, TextOutline, Tool } from "./annotate";
-import type { ExportFormat } from "./types";
+import type { CaptureMode, ExportFormat } from "./types";
 
 /*
  * The editor's tool column. It draws in the editor, or on macOS in a window
@@ -148,19 +148,65 @@ export type FileAction =
   | { type: "copy" }
   | { type: "format"; format: ExportFormat };
 
+/** One tab entry shown in the floating/docked top bar. */
+export interface TopBarTab {
+  id: string;
+  title: string;
+  kind: "editor" | "settings" | "changelog";
+  captureId: string | null;
+}
+
+/** One capture mode item in the top bar's ⋮ menu. */
+export interface TopBarCaptureItem {
+  mode: CaptureMode;
+  label: string;
+  shortcut: string;
+}
+
+/** Everything the editor's floating top bar shows. */
+export interface TopBarState {
+  tabs: TopBarTab[];
+  active: string;
+  appVersion: string;
+  changelogActive: boolean;
+  settingsActive: boolean;
+  updateReady: boolean;
+  availableVersion: string | null;
+  screenAllowed: boolean;
+  captureItems: TopBarCaptureItem[];
+  /** Maximum width in CSS pixels so the floating pill never overflows the screen. */
+  maxWidth: number;
+  /** Bumped when a press elsewhere in the editor should close an open menu. */
+  closeMenus: number;
+}
+
+/** What a press or rename on the floating top bar asks the app to do. */
+export type TopBarAction =
+  | { type: "activate"; id: string }
+  | { type: "close"; id: string }
+  | { type: "rename"; captureId: string; name: string }
+  | { type: "copyName"; captureId: string; withExtension: boolean }
+  | { type: "capture"; mode: CaptureMode }
+  | { type: "changelog" }
+  | { type: "github" }
+  | { type: "settings" }
+  | { type: "update" }
+  | { type: "toggleMaximize" };
+
 /*
- * On macOS the tools, the zoom bar and the file icon each float in a window of
- * their own beside the editor: the tools to its left, the zoom bar below it,
- * the file icon to its right. Rust decides when each floats; the editor draws
- * whichever doesn't.
+ * On macOS the tools, the zoom bar, the file icon and the top bar each float
+ * in a window of their own beside the editor: the tools to its left, the zoom
+ * bar below it, the file icon to its right, and the top bar above it. Rust
+ * decides when each floats; the app/editor draws whichever doesn't.
  */
-export type Panel = "tools" | "zoom" | "file";
+export type Panel = "tools" | "zoom" | "file" | "top";
 
 /** Which panels float beside the editor (the rest sit inside it). */
 export interface Floating {
   tools: boolean;
   zoom: boolean;
   file: boolean;
+  top: boolean;
 }
 
 /** The visible editor sends each panel what to show: { panel, state }. */

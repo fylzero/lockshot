@@ -227,6 +227,7 @@ function onBarMouseUp(event: MouseEvent) {
   >
     <div v-tab-overflow class="tab-list" :data-tauri-drag-region="isMac ? undefined : ''">
       <div
+        v-if="!settings?.onboarded || active === 'home'"
         class="tab pinned"
         :class="{ active: active === 'home' }"
         role="tab"
@@ -278,7 +279,9 @@ function onBarMouseUp(event: MouseEvent) {
           :title="tab.capture ? 'Double-click to rename' : undefined"
           @dblclick="startRename(tab.capture)"
         >{{ tab.title }}</span>
-        <button class="tab-close" type="button" :aria-label="`Close ${tab.title}`" @click.stop="close(tab.id)">×</button>
+        <button class="tab-close" type="button" :aria-label="`Close ${tab.title}`" @click.stop="close(tab.id)">
+          <Icon name="close" />
+        </button>
       </div>
     </div>
     <div class="tab-tools">

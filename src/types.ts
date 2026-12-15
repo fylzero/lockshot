@@ -50,6 +50,8 @@ export interface Settings {
   resizeWindowToCapture: boolean;
   /** Open every capture at 1:1, even one too big for the window. */
   alwaysActualSize: boolean;
+  /** Keep each capture open in its own tab; off, a new capture replaces the current one. */
+  multipleTabs: boolean;
   theme: ThemePreference;
   /** Where toasts show in the window: one of the nine spots in toastPosition.ts. */
   toastPosition: ToastPosition;

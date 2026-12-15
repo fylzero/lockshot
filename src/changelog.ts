@@ -7,9 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "1.10.1",
+    version: "1.11.0",
     date: "December 14, 2026",
     notes: [
+      "The full-width tab bar is replaced on captures, Settings, and Change Log by a slim floating top bar—matching the floating toolbar, zoom bar, and file icon. On macOS it floats centered above the window (with traffic lights hidden) and snaps cleanly inside when you hit the top edge, or stays centered inside on Windows and Linux. Drag anywhere on the top bar (or empty gutter around the image) to move the window, and click Settings or the version number to toggle those views right in place.",
+      "Closing the last open tab now hides the window straight back to the menu bar or tray instead of landing on the Home screen first, and taking a new screenshot opens directly into the editor with no Home flicker. Home stays available on demand from the tray icon or hotkey when no captures are open.",
+      "Added an Allow multiple screenshots in tabs setting under Settings › General (on by default). Turn it off if you prefer a single-screenshot workflow where each new capture or opened image replaces the current one.",
+      "Right-click any screenshot tab for Rename, Copy name, and Copy name with extension (using that capture's active export format).",
+      "Reorganized Settings into a centered, max-width layout and split Capture and Scrolling out of General into their own tabs. Default appearance is now a #dedede background at 80% opacity with 4px blur.",
       "On macOS, Settings… and Check for Updates… in the Lockshot application menu now unminimize and bring the main window forward—matching the menu bar icon—and clicking Check for Updates… while a check or download is already in progress now shows feedback instead of silently doing nothing.",
     ],
   },

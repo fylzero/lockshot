@@ -264,6 +264,8 @@ const stageFits = computed(() => {
     capture can trim the in-window toolbar's width once floating panels boot. */
 let openedAt = 0;
 let autoSized: { w: number; h: number } | null = null;
+/** Set if the tool column floated out mid-openImage so we trim its width before revealing. */
+let toolsFloatedDuringOpen = false;
 
 /**
  * Show a newly loaded image at 1:1 (100%), with the window sized to hold it
@@ -279,11 +281,22 @@ async function openImage() {
   fitMode.value = false;
   zoom.value = 1;
   autoSized = null;
+  toolsFloatedDuringOpen = false;
   try {
     if (isMac) await waitForFloating();
     await nextTick();
     measureToolbars();
-    if (settings.value?.resizeWindowToCapture) await sizeWindowToImage();
+    if (settings.value?.resizeWindowToCapture) {
+      await sizeWindowToImage();
+      /* If floating tools kicked in while main was appearing during sizeWindowToImage,
+         trim the now-unused in-window toolbar clearance before revealing the image. */
+      if (toolsFloatedDuringOpen) {
+        toolsFloatedDuringOpen = false;
+        await nextTick();
+        measureToolbars();
+        await sizeWindowToImage();
+      }
+    }
     if (!stage.value) return;
     const need = actualSizeNeed();
     measureStage();
@@ -452,6 +465,7 @@ async function sizeWindowToImage() {
   let ask: { w: number; h: number } | null = null;
   for (let pass = 0; pass < 4; pass++) {
     if (!stage.value || !view.value.w) return;
+    measureToolbars();
     const image = actualSizeNeed();
     const box = stageBox();
     /* The page size that holds the image, with the toolbars as they are now. */
@@ -459,9 +473,16 @@ async function sizeWindowToImage() {
       w: window.innerWidth - box.w + image.w,
       h: window.innerHeight - box.h + image.h,
     };
+    const target = {
+      w: Math.max(MIN_WINDOW.width, need.w),
+      h: Math.max(MIN_WINDOW.height, need.h),
+    };
     if (ask === null) {
-      ask = { w: Math.max(MIN_WINDOW.width, need.w), h: Math.max(MIN_WINDOW.height, need.h) };
+      ask = target;
       if (ask.w === window.innerWidth && ask.h === window.innerHeight) return;
+    } else if (target.w < ask.w || target.h < ask.h) {
+      /* Floating panels took over mid-resize and freed in-window toolbar width: shrink to match. */
+      ask = target;
     } else {
       if (window.innerWidth >= need.w && window.innerHeight >= need.h) return;
       /* Ask for more by however much the page came up short. */
@@ -1187,6 +1208,17 @@ function onWindowPointerDown(event: PointerEvent) {
   if (!(event.target as HTMLElement | null)?.closest(".tool-island, .file-corner")) closeMenus.value++;
 }
 
+/* Dragging empty gutter space around the image moves the editor window and its panels together. */
+function onStageMouseDown(event: MouseEvent) {
+  const el = stage.value;
+  if (!el || editing.value || event.button !== 0 || event.detail !== 1 || event.target !== el) return;
+  const rect = el.getBoundingClientRect();
+  /* Do not hijack clicks on scrollbars. */
+  if (event.clientX - rect.left >= el.clientWidth || event.clientY - rect.top >= el.clientHeight) return;
+  event.preventDefault();
+  void api.startWindowDrag().catch(() => {});
+}
+
 /* ---- The tool column, here or floating beside the window ---- */
 
 const toolbarState = computed<ToolbarState>(() => ({
@@ -1262,7 +1294,7 @@ function onZoomAction(action: ZoomAction) {
  * each can measure itself first.
  */
 function sendPanel(panel: Panel) {
-  if (!isMac || !props.active || !image.value) return;
+  if (!isMac || !props.active || !image.value || panel === "top") return;
   const state = panel === "tools" ? toolbarState.value : panel === "zoom" ? zoomState.value : fileState.value;
   void emitEvent(PANEL_STATE, { panel, state }).catch(() => {});
 }
@@ -1271,7 +1303,7 @@ watch([zoomState, () => props.active, image], () => sendPanel("zoom"));
 const unlisten: UnlistenFn[] = [];
 void Promise.all([
   listen<{ panel: Panel; action: ToolbarAction | ZoomAction | FileAction }>(PANEL_ACTION, ({ payload }) => {
-    if (!props.active) return;
+    if (!props.active || payload.panel === "top") return;
     if (payload.panel === "tools") onToolbarAction(payload.action as ToolbarAction);
     else if (payload.panel === "zoom") onZoomAction(payload.action as ZoomAction);
     else onFileAction(payload.action as FileAction);
@@ -1423,14 +1455,17 @@ async function copy(quiet = false) {
 }
 
 /** Picked in the file icon's menu; the icon drags out in it. */
-const exportFormat = ref<ExportFormat>(settings.value?.format ?? "png");
-/* Every new capture starts from the default format in Settings. */
+const exportFormat = ref<ExportFormat>(props.capture.format);
+/* Every new capture starts from the default format in Settings; keep capture.format in sync. */
 watch(
   () => props.capture.id,
   () => {
-    exportFormat.value = settings.value?.format ?? "png";
+    exportFormat.value = props.capture.format;
   },
 );
+watch(exportFormat, (next) => {
+  props.capture.format = next;
+});
 /** Bumped on every edit, so the file icon knows when to write its file again. */
 const revision = ref(0);
 watch([shapes, crop, image], () => revision.value++);
@@ -1650,6 +1685,9 @@ watch(
     if (old) resizeObserver?.unobserve(old);
     if (el) resizeObserver?.observe(el);
     measureToolbars();
+    if (!el && old && props.active && opening.value) {
+      toolsFloatedDuringOpen = true;
+    }
     /* On the first capture after launch, the floating tool window finishes loading
        shortly after openImage() sized the window with the in-window toolbar's width.
        Trim that extra width once the tools float out, if the user hasn't resized it. */
@@ -1699,7 +1737,7 @@ onBeforeUnmount(() => {
       <ToolIsland v-if="!floating.tools" ref="toolIsland" :state="toolbarState" @action="onToolbarAction" />
     </div>
 
-    <div ref="stage" class="stage" :class="{ fitted: stageFits }" :style="stageStyle" @scroll="onStageScroll" @wheel="onWheel">
+    <div ref="stage" class="stage" :class="{ fitted: stageFits }" :style="stageStyle" @mousedown="onStageMouseDown" @scroll="onStageScroll" @wheel="onWheel">
       <p v-if="loadError" class="muted">{{ loadError }}</p>
       <div
         v-else-if="image"

@@ -8,11 +8,14 @@ import { captures } from "./store";
  * nothing and only says which capture is showing.
  */
 const EditorRoute = { render: () => null };
+/** Blank transparent resting route while the window is hidden between captures. */
+const IdleRoute = { render: () => null };
 
 export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: "/", name: "home", component: HomeView },
+    { path: "/idle", name: "idle", component: IdleRoute },
     {
       path: "/editor/:id",
       name: "editor",

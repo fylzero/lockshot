@@ -9,7 +9,8 @@
     "toolbar",
     "zoombar",
     "filebar",
-    "filemenu"
+    "filemenu",
+    "topbar"
   ],
   "permissions": [
     "core:default",

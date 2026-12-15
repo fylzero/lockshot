@@ -18,12 +18,13 @@ if (label.startsWith("frame-")) {
   document.documentElement.classList.add("overlay-page");
   const { default: Overlay } = await import("./Overlay.vue");
   createApp(Overlay).mount("#app");
-} else if (label === "toolbar" || label === "zoombar" || label === "filebar") {
-  /* The editor's tools or zoom bar, floating beside it (macOS). */
+} else if (label === "toolbar" || label === "zoombar" || label === "filebar" || label === "topbar") {
+  /* The editor's tools, zoom bar, file icon or top bar, floating beside it (macOS). */
   document.documentElement.classList.add("panel-page");
   await import("./theme");
   const { default: PanelWindow } = await import("./PanelWindow.vue");
-  createApp(PanelWindow, { panel: label === "toolbar" ? "tools" : label === "zoombar" ? "zoom" : "file" }).mount("#app");
+  const panel = label === "toolbar" ? "tools" : label === "zoombar" ? "zoom" : label === "filebar" ? "file" : "top";
+  createApp(PanelWindow, { panel }).mount("#app");
 } else if (label === "filemenu") {
   /* The floating file icon's menu, beside the icon (macOS). */
   document.documentElement.classList.add("panel-page");

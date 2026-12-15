@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import ToolIsland from "./components/ToolIsland.vue";
 import ZoomBar from "./components/ZoomBar.vue";
 import FilePanel from "./components/FilePanel.vue";
+import TopBarIsland from "./components/TopBarIsland.vue";
 import { followPointer } from "./pointerHover";
 import {
   PANEL_ACTION,
@@ -16,6 +17,8 @@ import {
   type Panel,
   type ToolbarAction,
   type ToolbarState,
+  type TopBarAction,
+  type TopBarState,
   type ZoomAction,
   type ZoomState,
 } from "./toolbar";
@@ -39,6 +42,13 @@ const props = defineProps<{ panel: Panel }>();
  */
 const PAD = 36;
 /**
+ * The top bar's drop shadow (0 6px 18px) is offset downward, so it only needs
+ * 14px above the pill. Keeping its top padding tight lets it float close to
+ * the macOS menu bar without macOS clamping the child window downward.
+ */
+const TOP_BAR_TOP_PAD = 14;
+const topPad = computed(() => (props.panel === "top" ? TOP_BAR_TOP_PAD : PAD));
+/**
  * Extra room past an open menu (.menu-pop, box-shadow: 0 10px 28px) so its
  * shadow never clips at the window edge. Kept tighter on top (the shadow is
  * offset +10px downward) so a menu near the top of the tool column never
@@ -49,6 +59,7 @@ const MENU_SHADOW = { top: 36, x: 48, bottom: 56 };
 const tools = shallowRef<ToolbarState | null>(null);
 const zoom = shallowRef<ZoomState | null>(null);
 const file = shallowRef<FileState | null>(null);
+const top = shallowRef<TopBarState | null>(null);
 const panelRef = ref<{ root: HTMLElement | null } | null>(null);
 /**
  * Bumped when a menu opens in another window, to close this one's. Added to
@@ -56,9 +67,12 @@ const panelRef = ref<{ root: HTMLElement | null } | null>(null);
  */
 const closeHere = ref(0);
 const toolsState = computed(() => (tools.value ? { ...tools.value, closeMenus: tools.value.closeMenus + closeHere.value } : null));
+const topState = computed(() => (top.value ? { ...top.value, closeMenus: top.value.closeMenus + closeHere.value } : null));
 /** Whether a menu of this panel's is open, so the others hear when one opens. */
 let menuWasOpen = false;
-const ready = computed(() => !!(props.panel === "tools" ? tools.value : props.panel === "zoom" ? zoom.value : file.value));
+const ready = computed(() =>
+  !!(props.panel === "tools" ? tools.value : props.panel === "zoom" ? zoom.value : props.panel === "file" ? file.value : top.value),
+);
 
 /**
  * The panel's own box, or for the file icon the paper it draws: its box has
@@ -85,9 +99,10 @@ function measure() {
   if (menuOpen && !menuWasOpen) void emit(PANEL_MENU_OPEN, props.panel).catch(() => {});
   menuWasOpen = menuOpen;
   const rect = drawn(box);
+  if (rect.width <= 0 || rect.height <= 0) return;
   /* The window starts at the page's top left; menus only ever reach right and down past it. */
   let left = Math.min(rect.left - PAD, 0);
-  let top = Math.min(rect.top - PAD, 0);
+  let top = Math.min(rect.top - topPad.value, 0);
   let right = rect.right + PAD;
   let bottom = rect.bottom + PAD;
   /* A menu may stick out past the window's edge for now: the window grows to it. */
@@ -98,11 +113,23 @@ function measure() {
     right = Math.max(right, r.right + MENU_SHADOW.x);
     bottom = Math.max(bottom, r.bottom + MENU_SHADOW.bottom);
   }
+  let dragHandle: [[number, number], [number, number]] | null = null;
+  if (props.panel === "top") {
+    const grip = box.querySelector<HTMLElement>(".top-bar-drag");
+    if (grip) {
+      const gr = grip.getBoundingClientRect();
+      dragHandle = [
+        [Math.round(gr.left - left), Math.round(gr.top - top)],
+        [Math.ceil(gr.width), Math.ceil(gr.height)],
+      ];
+    }
+  }
   const layout = {
     panel: props.panel,
     island: [Math.ceil(rect.width), Math.ceil(rect.height)],
     content: [Math.ceil(right - left), Math.ceil(bottom - top)],
     origin: [Math.round(rect.left - left), Math.round(rect.top - top)],
+    dragHandle,
   };
   const key = JSON.stringify(layout);
   if (key === reported) return;
@@ -115,7 +142,7 @@ function blockContextMenu(event: MouseEvent) {
   event.preventDefault();
 }
 
-function onAction(action: ToolbarAction | ZoomAction | FileAction) {
+function onAction(action: ToolbarAction | ZoomAction | FileAction | TopBarAction) {
   void emit(PANEL_ACTION, { panel: props.panel, action }).catch(() => {});
 }
 
@@ -127,11 +154,12 @@ let mutations: MutationObserver | undefined;
 
 onMounted(async () => {
   window.addEventListener("contextmenu", blockContextMenu);
-  unlisten = await listen<{ panel: Panel; state: ToolbarState | ZoomState | FileState }>(PANEL_STATE, async ({ payload }) => {
+  unlisten = await listen<{ panel: Panel; state: ToolbarState | ZoomState | FileState | TopBarState }>(PANEL_STATE, async ({ payload }) => {
     if (payload.panel !== props.panel) return;
     if (payload.panel === "tools") tools.value = payload.state as ToolbarState;
     else if (payload.panel === "zoom") zoom.value = payload.state as ZoomState;
-    else file.value = payload.state as FileState;
+    else if (payload.panel === "file") file.value = payload.state as FileState;
+    else top.value = payload.state as TopBarState;
     await nextTick();
     measure();
   });
@@ -164,11 +192,16 @@ function onPanelMounted() {
 </script>
 
 <template>
-  <div class="floating-panel" :class="`floating-${panel}`" :style="{ padding: `${PAD}px`, '--panel-pad': `${PAD}px` }">
+  <div
+    class="floating-panel"
+    :class="`floating-${panel}`"
+    :style="{ padding: `${topPad}px ${PAD}px ${PAD}px ${PAD}px`, '--panel-pad': `${PAD}px` }"
+  >
     <template v-if="ready">
       <ToolIsland v-if="panel === 'tools'" ref="panelRef" :state="toolsState!" @action="onAction" @vue:mounted="onPanelMounted" />
       <ZoomBar v-else-if="panel === 'zoom'" ref="panelRef" :state="zoom!" @action="onAction" @vue:mounted="onPanelMounted" />
-      <FilePanel v-else ref="panelRef" mode="icon" :state="file!" @action="onAction" @vue:mounted="onPanelMounted" />
+      <FilePanel v-else-if="panel === 'file'" ref="panelRef" mode="icon" :state="file!" @action="onAction" @vue:mounted="onPanelMounted" />
+      <TopBarIsland v-else ref="panelRef" :state="topState!" floating @action="onAction" @vue:mounted="onPanelMounted" />
     </template>
   </div>
 </template>

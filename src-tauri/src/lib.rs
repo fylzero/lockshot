@@ -160,7 +160,12 @@ pub fn run_action(app: &AppHandle, action: &str) {
                 }
             });
         }
-        "editor" => show_main(&app, None),
+        "editor" => {
+            let handle = app.clone();
+            show_main_then(&app, None, move || {
+                let _ = handle.emit_to("main", "open-home-if-idle", ());
+            });
+        }
         scrolling::STOP_ACTION => scrolling::stop(),
         _ => {}
     }
@@ -187,7 +192,10 @@ pub fn run() {
                 if !files.is_empty() {
                     capture::open_files(app, files);
                 } else {
-                    show_main(app, None);
+                    let handle = app.clone();
+                    show_main_then(app, None, move || {
+                        let _ = handle.emit_to("main", "open-home-if-idle", ());
+                    });
                 }
             }
         }))
@@ -330,6 +338,7 @@ pub fn run() {
             toolbar::toolbar_want,
             toolbar::toolbar_layout,
             toolbar::file_menu_layout,
+            toolbar::topbar_editing,
             commands::toast_pending,
             commands::toast_dismiss,
             commands::toast_edit,

@@ -497,10 +497,13 @@ pub fn size_main_window(app: AppHandle, width: f64, height: f64) {
     }
 }
 
-/// Drag the main window from its verified press event (avoids macOS top-left snaps).
+/// Drag the main window from its verified press event (avoids macOS top-left snaps),
+/// whether initiated on `main` itself or on a floating child panel such as `topbar`.
 #[tauri::command]
-pub fn start_window_drag(window: WebviewWindow) {
-    platform::start_window_drag(&window);
+pub fn start_window_drag(app: AppHandle, window: WebviewWindow) {
+    if let Some(main) = app.get_webview_window("main") {
+        platform::start_window_drag(&app, &main, &window);
+    }
 }
 
 /// The connected screens, for the "Open the editor on" setting.
