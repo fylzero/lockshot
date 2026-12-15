@@ -7,6 +7,13 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.10.1",
+    date: "December 14, 2026",
+    notes: [
+      "On macOS, Settings… and Check for Updates… in the Lockshot application menu now unminimize and bring the main window forward—matching the menu bar icon—and clicking Check for Updates… while a check or download is already in progress now shows feedback instead of silently doing nothing.",
+    ],
+  },
+  {
     version: "1.10.0",
     date: "December 12, 2026",
     notes: [

@@ -107,8 +107,10 @@ pub fn build(app: &AppHandle, settings: &Settings) -> tauri::Result<TrayIcon> {
                 "hotkeys" => crate::show_main(app, Some("/settings/hotkeys")),
                 QUICK_SAVE_ID => crate::quick_save::toggle(app),
                 "updates" => {
-                    crate::show_main(app, None);
-                    let _ = app.emit_to("main", "check-for-updates", ());
+                    let handle = app.clone();
+                    crate::show_main_then(app, None, move || {
+                        let _ = handle.emit_to("main", "check-for-updates", ());
+                    });
                 }
                 action => crate::run_action(app, action),
             }

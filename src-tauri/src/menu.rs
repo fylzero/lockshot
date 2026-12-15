@@ -143,8 +143,15 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         return;
     }
     match id {
-        CLOSE_TAB_OR_WINDOW_ID | OPEN_SETTINGS_ID | CHECK_FOR_UPDATES_ID => {
+        CLOSE_TAB_OR_WINDOW_ID => {
             let _ = window.emit(id, ());
+        }
+        OPEN_SETTINGS_ID => crate::show_main(app, Some("/settings/general")),
+        CHECK_FOR_UPDATES_ID => {
+            let handle = app.clone();
+            crate::show_main_then(app, None, move || {
+                let _ = handle.emit_to("main", CHECK_FOR_UPDATES_ID, ());
+            });
         }
         _ => {}
     }

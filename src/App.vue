@@ -85,11 +85,20 @@ const {
   checkForUpdates,
   installUpdate,
   dismissPrompt,
+  showPrompt,
   startAutoChecks,
 } = useUpdater();
 
-/** Check for Updates… from the tray menu or the change log: always report back. */
+/** Check for Updates… from the app/tray menu or the change log: always report back. */
 async function checkForUpdatesNow() {
+  if (updateStatus.value === "checking") {
+    showToast("Already checking for updates…");
+    return;
+  }
+  if (updateStatus.value === "downloading" || updateStatus.value === "installing") {
+    showPrompt();
+    return;
+  }
   await checkForUpdates({ prompt: true });
   if (updateStatus.value === "up-to-date") showToast("You're on the latest version.");
   else if (updateStatus.value === "error") showToast(updateStatusText.value, "error");
@@ -132,7 +141,6 @@ onMounted(async () => {
     }),
     await listen("check-for-updates", () => void checkForUpdatesNow()),
     await listen("close-tab-or-window", () => closeActiveTabOrWindow()),
-    await listen("open-settings", () => void router.push("/settings/general")),
     await listen<string>("capture-error", (event) => {
       showToast(event.payload, "error");
     }),
