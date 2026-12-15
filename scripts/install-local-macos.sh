@@ -51,7 +51,19 @@ osascript -e 'tell application "Lockshot" to quit' >/dev/null 2>&1 || true
 pkill -x lockshot >/dev/null 2>&1 || true
 sleep 1
 
+lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
 rm -rf /Applications/Lockshot.app
 ditto "$app" /Applications/Lockshot.app
+
+# Unregister and remove staged bundles in target/ so macOS LaunchServices
+# doesn't keep stale local builds in Finder's "Open With" menu.
+shopt -s nullglob
+for staged in src-tauri/target/*/bundle/macos/Lockshot.app src-tauri/target/*/*/bundle/macos/Lockshot.app; do
+  "$lsregister" -u "$PWD/$staged" >/dev/null 2>&1 || true
+  rm -rf "$staged"
+done
+"$lsregister" -f /Applications/Lockshot.app >/dev/null 2>&1 || true
+
 echo "Installed /Applications/Lockshot.app"
 open /Applications/Lockshot.app
