@@ -16,6 +16,7 @@ export const CHANGELOG: ChangelogRelease[] = [
       "Right-click any screenshot tab for Rename, Copy name, and Copy name with extension (using that capture's active export format).",
       "Reorganized Settings into a centered, max-width layout and split Capture and Scrolling out of General into their own tabs. Default appearance is now a #dedede background at 80% opacity with 4px blur.",
       "On macOS, Settings… and Check for Updates… in the Lockshot application menu now unminimize and bring the main window forward—matching the menu bar icon—and clicking Check for Updates… while a check or download is already in progress now shows feedback instead of silently doing nothing.",
+      "On macOS, the transparent shadow padding around floating panels (the left annotation toolbar, top bar, zoom bar, and file icon) now passes clicks through to the editor so you can annotate right up to every edge of an image. When the annotation toolbar docks inside the window near a screen edge, it now overlays cleanly like the other panels instead of shifting the image right and triggering scrollbars.",
     ],
   },
   {

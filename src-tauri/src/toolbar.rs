@@ -116,7 +116,20 @@ pub struct MenuLayout {
     anchor: (f64, f64),
 }
 
-#[derive(Default, Clone, Copy)]
+/// A rectangle `(origin, size)` inside a floating window, in top-left logical points.
+type PanelRect = ((f64, f64), (f64, f64));
+
+#[cfg(any(target_os = "macos", test))]
+fn rect_contains(((ox, oy), (w, h)): PanelRect, x: f64, y: f64) -> bool {
+    x >= ox && x < ox + w && y >= oy && y < oy + h
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn point_in_any_rect(rects: &[PanelRect], x: f64, y: f64) -> bool {
+    rects.iter().any(|&rect| rect_contains(rect, x, y))
+}
+
+#[derive(Default, Clone)]
 struct Layout {
     floating: bool,
     /// The panel's size, and the size its page needs with any menu open,
@@ -127,9 +140,15 @@ struct Layout {
     /// open over the editor, so a menu of the file icon's grows its window to
     /// the left and up, around the icon.
     origin: (f64, f64),
+    /// Interactive sub-rects inside the window (the panel island and any open
+    /// menus). Outside these, the floating window ignores mouse events so its
+    /// transparent shadow padding overlapping the editor never steals clicks or
+    /// cursor updates (issue #64).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    hit_rects: Vec<PanelRect>,
     /// Optional sub-rect `(origin, size)` inside the window that shows an
     /// open-hand cursor on hover (e.g. the floating top bar's drag handle).
-    drag_handle: Option<((f64, f64), (f64, f64))>,
+    drag_handle: Option<PanelRect>,
     /// Where the window was last put, relative to the editor's top left, and
     /// its size, while it is showing. macOS carries it along with the editor,
     /// so while this holds there is nothing to move.
@@ -189,11 +208,15 @@ pub fn toolbar_layout(
     island: (f64, f64),
     content: (f64, f64),
     origin: (f64, f64),
-    drag_handle: Option<((f64, f64), (f64, f64))>,
+    hit_rects: Option<Vec<PanelRect>>,
+    drag_handle: Option<PanelRect>,
 ) {
     if island.0 <= 0.0 || island.1 <= 0.0 {
         return;
     }
+    let hit_rects = hit_rects
+        .filter(|rects| !rects.is_empty())
+        .unwrap_or_else(|| vec![(origin, island)]);
     {
         let state = app.state::<ToolbarState>();
         let mut state = state.0.lock().unwrap();
@@ -201,6 +224,7 @@ pub fn toolbar_layout(
         layout.island = island;
         layout.content = content;
         layout.origin = origin;
+        layout.hit_rects = hit_rects;
         layout.drag_handle = drag_handle;
     }
     update(&app);
@@ -294,10 +318,10 @@ pub fn update(app: &AppHandle) -> Floating {
     };
     let (wanted_editor, wanted_top, layouts) = {
         let state = state.0.lock().unwrap();
-        (state.wanted_editor, state.wanted_top, state.panels)
+        (state.wanted_editor, state.wanted_top, state.panels.clone())
     };
     let main = app.get_webview_window("main");
-    let mut next = layouts;
+    let mut next = layouts.clone();
     for panel in Panel::ALL {
         let layout = &mut next[panel.index()];
         let panel_wanted = if panel == Panel::Top {
@@ -351,6 +375,10 @@ fn hide_panel(app: &AppHandle, label: &str, window: &WebviewWindow, was_shown: b
     #[cfg(target_os = "macos")]
     if was_shown {
         let _ = app.emit_to(label, POINTER_EVENT, (-1i32, -1i32));
+    }
+    #[cfg(target_os = "macos")]
+    if label != MENU_LABEL {
+        let _ = window.set_ignore_cursor_events(true);
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (app, label, was_shown);
@@ -518,16 +546,26 @@ fn follow_pointer(app: &AppHandle) {
     std::thread::spawn(move || {
         let in_flight = Arc::new(AtomicBool::new(false));
         let last_sent = Arc::new(Mutex::new([None::<(i32, i32)>; 5]));
-        let mut last_tick: Option<(i32, i32, u64)> = None;
+        let mut last_tick: Option<(i32, i32, u64, bool)> = None;
+        let mut first = true;
 
         while FOLLOW_TOKEN.load(Ordering::Acquire) == token {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !first {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            first = false;
             if FOLLOW_TOKEN.load(Ordering::Acquire) != token {
                 break;
             }
             let mouse = NSEvent::mouseLocation();
             let gen = LAYOUT_GEN.load(Ordering::Relaxed);
-            let tick = (mouse.x.round() as i32, mouse.y.round() as i32, gen);
+            let buttons_pressed = NSEvent::pressedMouseButtons() != 0;
+            let tick = (
+                mouse.x.round() as i32,
+                mouse.y.round() as i32,
+                gen,
+                buttons_pressed,
+            );
             if last_tick == Some(tick) {
                 continue;
             }
@@ -552,22 +590,19 @@ fn follow_pointer(app: &AppHandle) {
                     return;
                 };
                 let mouse = NSEvent::mouseLocation();
+                let buttons_pressed = NSEvent::pressedMouseButtons() != 0;
                 let top = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(mouse, 0, mtm);
-                let (visible, file_rect, top_drag_rect) = showing(&app_main);
-                let all_labels = [
-                    Panel::Tools.label(),
-                    Panel::Zoom.label(),
-                    Panel::File.label(),
-                    Panel::Top.label(),
-                    MENU_LABEL,
-                ];
+                let showing = showing(&app_main);
                 let mut sent = last_sent_main.lock().unwrap();
                 let mut over_hand = false;
-                for (idx, &label) in all_labels.iter().enumerate() {
-                    if !visible.contains(&label) {
+
+                for panel in Panel::ALL {
+                    let idx = panel.index();
+                    let label = panel.label();
+                    let Some(hit_rects) = showing.panels[idx].as_deref() else {
                         sent[idx] = None;
                         continue;
-                    }
+                    };
                     let Some(window) = app_main.get_webview_window(label) else {
                         sent[idx] = None;
                         continue;
@@ -581,42 +616,55 @@ fn follow_pointer(app: &AppHandle) {
                     // SAFETY: live NSWindow owned by Tauri, accessed on the main thread.
                     let ns_window = unsafe { &*(ptr as *const NSWindow) };
                     let frame = ns_window.frame();
-                    let lx = (mouse.x - frame.origin.x).round() as i32;
-                    let ly = ((frame.origin.y + frame.size.height) - mouse.y).round() as i32;
+                    let lx_f = mouse.x - frame.origin.x;
+                    let ly_f = (frame.origin.y + frame.size.height) - mouse.y;
+                    let lx = lx_f.round() as i32;
+                    let ly = ly_f.round() as i32;
                     let inside = lx >= 0
                         && ly >= 0
                         && (lx as f64) < frame.size.width
                         && (ly as f64) < frame.size.height;
-                    let next = if inside {
+                    let occluded = if inside {
                         let num = ns_window.windowNumber();
                         /*
-                         * If `top` equals what sits below this window, the pointer is over a
-                         * transparent gap of ours (like the bridge to the Format submenu), not
-                         * covered by another window in front of us.
+                         * When `ns_window` ignores mouse events or the pointer is over a
+                         * transparent pixel, `top` equals what sits below this window rather
+                         * than another window in front of it.
                          */
-                        let occluded = top != num
+                        top != num
                             && top
                                 != NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
                                     mouse, num, mtm,
-                                );
-                        if occluded {
-                            (-1, -1)
-                        } else {
-                            let hit_rect = if label == Panel::File.label() {
-                                file_rect
-                            } else if label == Panel::Top.label() {
-                                top_drag_rect
-                            } else {
-                                None
-                            };
-                            if let Some(((ox, oy), (iw, ih))) = hit_rect {
-                                let (x, y) = (lx as f64, ly as f64);
-                                if x >= ox && x < ox + iw && y >= oy && y < oy + ih {
-                                    over_hand = true;
-                                }
-                            }
-                            (lx, ly)
+                                )
+                    } else {
+                        false
+                    };
+                    let interactive =
+                        inside && !occluded && point_in_any_rect(hit_rects, lx_f, ly_f);
+                    /*
+                     * Keep click-through state frozen while a mouse button is held down so
+                     * dragging an annotation off the editor edge never activates a panel and
+                     * dragging the zoom slider or file icon never loses tracking if the
+                     * pointer drifts outside the pill.
+                     */
+                    if !buttons_pressed {
+                        let want_ignore = !interactive;
+                        if ns_window.ignoresMouseEvents() != want_ignore {
+                            ns_window.setIgnoresMouseEvents(want_ignore);
                         }
+                    }
+                    let next = if interactive && !ns_window.ignoresMouseEvents() {
+                        let hit_rect = match panel {
+                            Panel::File => showing.file_rect,
+                            Panel::Top => showing.top_drag_rect,
+                            _ => None,
+                        };
+                        if let Some(rect) = hit_rect {
+                            if rect_contains(rect, lx_f, ly_f) {
+                                over_hand = true;
+                            }
+                        }
+                        (lx, ly)
                     } else {
                         (-1, -1)
                     };
@@ -625,6 +673,43 @@ fn follow_pointer(app: &AppHandle) {
                         let _ = app_main.emit_to(label, POINTER_EVENT, next);
                     }
                 }
+
+                let menu_idx = Panel::ALL.len();
+                if !showing.menu {
+                    sent[menu_idx] = None;
+                } else if let Some(window) = app_main.get_webview_window(MENU_LABEL) {
+                    if let Ok(ptr) = window.ns_window() {
+                        if !ptr.is_null() {
+                            // SAFETY: live NSWindow owned by Tauri, accessed on the main thread.
+                            let ns_window = unsafe { &*(ptr as *const NSWindow) };
+                            let frame = ns_window.frame();
+                            let lx = (mouse.x - frame.origin.x).round() as i32;
+                            let ly = ((frame.origin.y + frame.size.height) - mouse.y).round() as i32;
+                            let inside = lx >= 0
+                                && ly >= 0
+                                && (lx as f64) < frame.size.width
+                                && (ly as f64) < frame.size.height;
+                            let next = if inside {
+                                let num = ns_window.windowNumber();
+                                let occluded = top != num
+                                    && top
+                                        != NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+                                            mouse, num, mtm,
+                                        );
+                                if occluded { (-1, -1) } else { (lx, ly) }
+                            } else {
+                                (-1, -1)
+                            };
+                            if sent[menu_idx] != Some(next) {
+                                sent[menu_idx] = Some(next);
+                                let _ = app_main.emit_to(MENU_LABEL, POINTER_EVENT, next);
+                            }
+                        }
+                    }
+                } else {
+                    sent[menu_idx] = None;
+                }
+
                 update_hand_cursor(over_hand);
             });
             if dispatched.is_err() {
@@ -639,29 +724,46 @@ fn follow_pointer(app: &AppHandle) {
 fn follow_pointer(_app: &AppHandle) {}
 
 #[cfg(target_os = "macos")]
-type HandleRect = ((f64, f64), (f64, f64));
+struct Showing {
+    panels: [Option<Vec<PanelRect>>; 4],
+    menu: bool,
+    file_rect: Option<PanelRect>,
+    top_drag_rect: Option<PanelRect>,
+}
 
-/// The floating windows showing now, by label, plus the draggable handle rects
-/// inside `filebar` and `topbar` when they are showing.
+/// The floating windows showing now, with each panel's interactive hit rects
+/// and the draggable handle rects inside `filebar` and `topbar`.
 #[cfg(target_os = "macos")]
-fn showing(app: &AppHandle) -> (Vec<&'static str>, Option<HandleRect>, Option<HandleRect>) {
+fn showing(app: &AppHandle) -> Showing {
     let Some(state) = app.try_state::<ToolbarState>() else {
-        return (Vec::new(), None, None);
+        return Showing {
+            panels: [None, None, None, None],
+            menu: false,
+            file_rect: None,
+            top_drag_rect: None,
+        };
     };
     let state = state.0.lock().unwrap();
-    let mut labels: Vec<&'static str> = Panel::ALL
-        .into_iter()
-        .filter(|panel| state.panels[panel.index()].shown.is_some())
-        .map(Panel::label)
-        .collect();
-    if state.menu_shown.is_some() {
-        labels.push(MENU_LABEL);
-    }
+    let panels = Panel::ALL.map(|panel| {
+        let layout = &state.panels[panel.index()];
+        layout.shown.map(|_| {
+            if layout.hit_rects.is_empty() {
+                vec![(layout.origin, layout.island)]
+            } else {
+                layout.hit_rects.clone()
+            }
+        })
+    });
     let file = &state.panels[Panel::File.index()];
     let file_rect = file.shown.map(|_| (file.origin, file.island));
     let top = &state.panels[Panel::Top.index()];
     let top_drag_rect = top.shown.and(top.drag_handle);
-    (labels, file_rect, top_drag_rect)
+    Showing {
+        panels,
+        menu: state.menu_shown.is_some(),
+        file_rect,
+        top_drag_rect,
+    }
 }
 
 /// The editor window's top left, in points.
@@ -1013,10 +1115,61 @@ fn build(app: &AppHandle, label: &str, title: &str) -> Option<WebviewWindow> {
     .parent(&main)
     .and_then(|builder| builder.build());
     match built {
-        Ok(window) => Some(window),
+        Ok(window) => {
+            // Start floating panels click-through until `follow_pointer` places
+            // the cursor over their island or an open menu, so transparent shadow
+            // padding overlapping the editor never steals clicks (issue #64).
+            #[cfg(target_os = "macos")]
+            if label != MENU_LABEL {
+                let _ = window.set_ignore_cursor_events(true);
+            }
+            Some(window)
+        }
         Err(err) => {
             eprintln!("Lockshot: could not open the floating window {label}: {err}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hit_rects_exclude_shadow_padding_overlapping_editor() {
+        // Floating Tools panel: PAD = 36, island = 44x320, GAP = 12.
+        // The window extends 24pt over the left edge of the editor (lx = 92..116).
+        let island: PanelRect = ((36.0, 36.0), (44.0, 320.0));
+        let rects = [island];
+
+        // Inside the visible tool island: interactive.
+        assert!(point_in_any_rect(&rects, 36.0, 36.0));
+        assert!(point_in_any_rect(&rects, 58.0, 180.0));
+        assert!(point_in_any_rect(&rects, 79.9, 355.9));
+
+        // Outer shadow padding and the 12pt gap between toolbar and editor: click-through.
+        assert!(!point_in_any_rect(&rects, 20.0, 180.0));
+        assert!(!point_in_any_rect(&rects, 80.0, 180.0));
+        assert!(!point_in_any_rect(&rects, 86.0, 180.0));
+
+        // Left edge of the editor overlapped by the 24pt right shadow padding: click-through.
+        assert!(!point_in_any_rect(&rects, 92.0, 180.0));
+        assert!(!point_in_any_rect(&rects, 100.0, 180.0));
+        assert!(!point_in_any_rect(&rects, 115.0, 180.0));
+    }
+
+    #[test]
+    fn hit_rects_include_open_menu_but_not_menu_shadow() {
+        let island: PanelRect = ((36.0, 36.0), (44.0, 320.0));
+        // An open menu beside the tool island, overlapping the editor.
+        let menu: PanelRect = ((88.0, 72.0), (176.0, 140.0));
+        let rects = [island, menu];
+
+        // Clicking inside the open menu hits the panel.
+        assert!(point_in_any_rect(&rects, 120.0, 110.0));
+        // Clicking in the transparent shadow below/right of the menu passes through.
+        assert!(!point_in_any_rect(&rects, 120.0, 220.0));
+        assert!(!point_in_any_rect(&rects, 270.0, 110.0));
     }
 }

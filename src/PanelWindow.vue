@@ -113,6 +113,19 @@ function measure() {
     right = Math.max(right, r.right + MENU_SHADOW.x);
     bottom = Math.max(bottom, r.bottom + MENU_SHADOW.bottom);
   }
+  const toWindowRect = (r: DOMRect): [[number, number], [number, number]] => {
+    const x = Math.floor(r.left - left);
+    const y = Math.floor(r.top - top);
+    return [
+      [x, y],
+      [Math.ceil(r.right - left) - x, Math.ceil(r.bottom - top) - y],
+    ];
+  };
+  const hitRects: [[number, number], [number, number]][] = [toWindowRect(box.getBoundingClientRect())];
+  for (const menu of box.querySelectorAll<HTMLElement>(".menu-pop:not(.concealed)")) {
+    const r = menu.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) hitRects.push(toWindowRect(r));
+  }
   let dragHandle: [[number, number], [number, number]] | null = null;
   if (props.panel === "top") {
     const grip = box.querySelector<HTMLElement>(".top-bar-drag");
@@ -129,6 +142,7 @@ function measure() {
     island: [Math.ceil(rect.width), Math.ceil(rect.height)],
     content: [Math.ceil(right - left), Math.ceil(bottom - top)],
     origin: [Math.round(rect.left - left), Math.round(rect.top - top)],
+    hitRects,
     dragHandle,
   };
   const key = JSON.stringify(layout);
