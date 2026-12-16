@@ -31,10 +31,13 @@ import {
   type TextShape,
   type Tool,
 } from "../annotate";
-import { env, floating, settings, showToast, waitForFloating, type CaptureDoc } from "../store";
+import { env, floating, saveSettingsSoon, settings, showToast, waitForFloating, type CaptureDoc } from "../store";
 import {
   COLORS,
+  DEFAULT_TEXT_SIZE,
+  MAX_TEXT_SIZE,
   MAX_ZOOM,
+  MIN_TEXT_SIZE,
   MIN_ZOOM,
   REDACT_MODES,
   SHAPE_TOOLS,
@@ -102,6 +105,7 @@ const pendingCrop = ref<Rect | null>(null);
 const selectedId = ref<number | null>(null);
 const editing = ref<TextShape | null>(null);
 const editingText = ref("");
+const resizingText = ref<"edit" | "canvas" | null>(null);
 const past = ref<{ shapes: Shape[]; crop: Rect | null }[]>([]);
 const future = ref<{ shapes: Shape[]; crop: Rect | null }[]>([]);
 /** Bumped to close the tool column's open menu, on a press elsewhere in the editor. */
@@ -150,8 +154,31 @@ const canOutline = computed(
   () => tool.value === "text" || !!editing.value || selectedShape.value?.kind === "text",
 );
 
+function textSizePoints() {
+  return settings.value?.textSize ?? DEFAULT_TEXT_SIZE;
+}
+
 function sizeFor(kind: "stroke" | "text" | "step") {
-  return Math.round(SIZES[sizeIndex.value][kind] * dpr.value);
+  const points = kind === "text" ? textSizePoints() : SIZES[sizeIndex.value][kind];
+  return Math.round(points * dpr.value);
+}
+
+function clampTextSizePx(sizePx: number) {
+  const min = Math.round(MIN_TEXT_SIZE * dpr.value);
+  const max = Math.round(MAX_TEXT_SIZE * dpr.value);
+  return Math.max(min, Math.min(max, Math.round(sizePx)));
+}
+
+function setTextSizePoints(points: number) {
+  if (!settings.value) return;
+  const clamped = Math.max(MIN_TEXT_SIZE, Math.min(MAX_TEXT_SIZE, Math.round(points)));
+  if (settings.value.textSize === clamped) return;
+  settings.value.textSize = clamped;
+  saveSettingsSoon();
+}
+
+function rememberTextSize(sizePx: number) {
+  setTextSizePoints(sizePx / dpr.value);
 }
 
 /* ---- Loading ---- */
@@ -304,6 +331,7 @@ function reset() {
   past.value = [];
   future.value = [];
   editing.value = null;
+  resizingText.value = null;
   centeredX = true;
   centeredY = true;
   zoomCenter = null;
@@ -859,6 +887,7 @@ function onPointerDown(event: PointerEvent) {
     return;
   }
   if (selected?.kind === "text" && onResizeCorner(p)) {
+    resizingText.value = "canvas";
     drag = { start: p, moved: false, original: selected, corner: { x: selected.x, y: selected.y }, textHeight: bounds(selected).h };
     return;
   }
@@ -955,8 +984,8 @@ function onPointerMove(event: PointerEvent) {
        it bigger, with the top-left corner staying put. */
     if (!drag.moved) return;
     const original = drag.original;
-    const h = Math.max(4 / cssScale.value, drag.textHeight + p.y - drag.start.y);
-    const size = Math.max(6, Math.min(2000, Math.round((original.size * h) / drag.textHeight)));
+    const h = Math.max(0, drag.textHeight + p.y - drag.start.y);
+    const size = clampTextSizePx((original.size * h) / drag.textHeight);
     if (size === (shapes.value.find((s) => s.id === original.id) as TextShape | undefined)?.size) return;
     const resized = { ...original, size };
     shapes.value = shapes.value.map((s) => (s.id === resized.id ? resized : s));
@@ -1042,8 +1071,9 @@ function onPointerMove(event: PointerEvent) {
 
 function onPointerUp() {
   if (!drag) return;
-  const { moved, original, crop: cropDrag, corner } = drag;
+  const { moved, original, crop: cropDrag, corner, textHeight } = drag;
   drag = null;
+  if (resizingText.value === "canvas") resizingText.value = null;
 
   if (cropDrag) {
     const r = pendingCrop.value;
@@ -1060,6 +1090,10 @@ function onPointerUp() {
       const now = shapes.value;
       shapes.value = now.map((s) => (s.id === original.id ? original : s));
       commit(now);
+      if (corner && textHeight && original.kind === "text") {
+        const resized = now.find((s) => s.id === original.id);
+        if (resized?.kind === "text") rememberTextSize(resized.size);
+      }
     } else if (!corner && tool.value === "text" && original.kind === "text") {
       startText(original);
     }
@@ -1145,6 +1179,7 @@ function pickColor(next: string) {
 
 function pickSize(index: number) {
   sizeIndex.value = index;
+  if (canOutline.value) setTextSizePoints(SIZES[index].text);
   restyleSelected({ size: index });
 }
 
@@ -1342,6 +1377,7 @@ function finishText() {
   if (!t) return;
   editing.value = null;
   resize = null;
+  if (resizingText.value === "edit") resizingText.value = null;
   const text = editingText.value.replace(/\s+$/, "");
   const exists = shapes.value.some((s) => s.id === t.id);
   if (!text) {
@@ -1365,7 +1401,43 @@ function onTextKey(event: KeyboardEvent) {
 
 /* The dot on the text box's corner scales the text: dragging it down makes
    the text bigger, and the corner follows the pointer. */
-let resize: { startY: number; startSize: number; startHeight: number } | null = null;
+let resize: { startY: number; startSize: number; startHeight: number; moved: boolean } | null = null;
+
+const textSizeBadge = computed(() => {
+  if (!resizingText.value) return null;
+  let sizePx: number;
+  let x: number;
+  let y: number;
+  if (resizingText.value === "edit") {
+    const t = editing.value;
+    const box = textBox.value;
+    if (!t || !box) return null;
+    sizePx = t.size;
+    x = box.left + box.width;
+    y = box.top + box.height;
+  } else {
+    const s = selectedShape.value;
+    if (s?.kind !== "text") return null;
+    const c = resizeCorner(s);
+    if (!c) return null;
+    sizePx = s.size;
+    x = (c.x - view.value.x) * cssScale.value;
+    y = (c.y - view.value.y) * cssScale.value;
+  }
+  const px = Math.max(MIN_TEXT_SIZE, Math.min(MAX_TEXT_SIZE, Math.round(sizePx / dpr.value)));
+  const wrapW = view.value.w * cssScale.value;
+  const wrapH = view.value.h * cssScale.value;
+  const flipX = x + 70 > wrapW;
+  const flipY = y + 36 > wrapH;
+  return {
+    label: `${px}px`,
+    style: {
+      left: `${x + (flipX ? -12 : 12)}px`,
+      top: `${y + (flipY ? -12 : 12)}px`,
+      transform: `translate(${flipX ? "-100%" : "0"}, ${flipY ? "-100%" : "0"})`,
+    },
+  };
+});
 
 function onResizeDown(event: PointerEvent) {
   const t = editing.value;
@@ -1374,18 +1446,26 @@ function onResizeDown(event: PointerEvent) {
   event.stopPropagation();
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   const lines = editingText.value.split("\n").length;
-  resize = { startY: event.clientY, startSize: t.size, startHeight: lines * t.size * TEXT_LINE_HEIGHT * cssScale.value };
+  resize = { startY: event.clientY, startSize: t.size, startHeight: lines * t.size * TEXT_LINE_HEIGHT * cssScale.value, moved: false };
+  resizingText.value = "edit";
 }
 
 function onResizeMove(event: PointerEvent) {
   const t = editing.value;
   if (!resize || !t) return;
-  const h = Math.max(4, resize.startHeight + event.clientY - resize.startY);
-  t.size = Math.max(6, Math.min(2000, Math.round((resize.startSize * h) / resize.startHeight)));
+  const h = Math.max(0, resize.startHeight + event.clientY - resize.startY);
+  const next = clampTextSizePx((resize.startSize * h) / resize.startHeight);
+  if (next !== t.size) {
+    t.size = next;
+    resize.moved = true;
+  }
 }
 
 function onResizeUp() {
+  const t = editing.value;
+  if (resize?.moved && t) rememberTextSize(t.size);
   resize = null;
+  if (resizingText.value === "edit") resizingText.value = null;
   textArea.value?.focus();
 }
 
@@ -1695,6 +1775,9 @@ onBeforeUnmount(() => {
             @pointercancel="onResizeUp"
           />
         </template>
+        <span v-if="textSizeBadge" class="text-size-badge" :style="textSizeBadge.style" aria-hidden="true">
+          {{ textSizeBadge.label }}
+        </span>
       </div>
       <!-- Below the window instead, on macOS, while there's room for it there. -->
       <ZoomBar v-if="image && !floating.zoom" :state="zoomState" @action="onZoomAction" />

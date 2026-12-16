@@ -33,6 +33,10 @@ export const SIZES = [
   { label: "Large", stroke: 11, text: 46, step: 24 },
   { label: "Extra large", stroke: 16, text: 64, step: 32 },
 ];
+/** Text size bounds and default, in screen points (matching `settings.textSize`). */
+export const DEFAULT_TEXT_SIZE = 26;
+export const MIN_TEXT_SIZE = 6;
+export const MAX_TEXT_SIZE = 2000;
 export const REDACT_MODES: { id: RedactMode; label: string }[] = [
   { id: "pixelate", label: "Pixelate" },
   { id: "white", label: "Redact white" },

@@ -63,6 +63,8 @@ export interface Settings {
   backgroundColor: string;
   /** Space around the image in the editor, in pixels (0–100); 0 sits right against the edge. */
   gutter: number;
+  /** Default text annotation size, in screen points (6–2000). */
+  textSize: number;
   onboarded: boolean;
   /** "permission", "hotkeys" or "tray" while setup is in progress. */
   setupStep: string;

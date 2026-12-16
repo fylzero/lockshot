@@ -7,6 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.12.0",
+    date: "December 15, 2026",
+    notes: [
+      "Resizing a text annotation by dragging its corner handle now shows a live px readout beside the handle, sticks as the default size for new text fields, and saves to settings.json (textSize) so it persists across restarts. Picking a preset from the Size menu while using or editing text updates it too, while resizing arrows or shapes leaves your text size untouched.",
+      "Raised the minimum dragged text size to 6px at 100% zoom across both 1x and Retina displays so text can no longer shrink down to an unreadable sliver.",
+    ],
+  },
+  {
     version: "1.11.0",
     date: "December 14, 2026",
     notes: [

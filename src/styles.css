@@ -997,6 +997,24 @@ button.link.open-folder {
   touch-action: none;
 }
 
+.text-size-badge {
+  position: absolute;
+  z-index: 3;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 4px 12px var(--shadow);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
 /* Centered along the bottom of the stage. */
 .zoom-controls {
   position: absolute;

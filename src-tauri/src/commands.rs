@@ -92,6 +92,9 @@ pub fn update_settings(
     next.gutter = next
         .gutter
         .clamp(*settings::GUTTER.start(), *settings::GUTTER.end());
+    next.text_size = next
+        .text_size
+        .clamp(*settings::TEXT_SIZE.start(), *settings::TEXT_SIZE.end());
     if next.launch_at_login != current.launch_at_login {
         autostart::apply(&app, next.launch_at_login)?;
     }

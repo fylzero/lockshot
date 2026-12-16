@@ -132,6 +132,9 @@ pub struct Settings {
     /// Space around the image in the editor, in pixels (0 to 100).
     /// 0 puts the image right against the window's edges.
     pub gutter: u32,
+    /// Default text annotation size, in screen points (6 to 2000).
+    /// Updated when dragging a text box's corner or picking a size for text.
+    pub text_size: u32,
     /// Setup on Home is finished; until then the window opens at launch.
     pub onboarded: bool,
     /// Which setup step Home shows: "permission", "hotkeys" or "tray".
@@ -168,6 +171,7 @@ impl Default for Settings {
             blur: 4,
             background_color: "#dedede".into(),
             gutter: 0,
+            text_size: 26,
             onboarded: false,
             setup_step: String::new(),
         }
@@ -253,6 +257,7 @@ pub const SCROLL_MAX_PAGES: std::ops::RangeInclusive<u32> = 2..=1000;
 pub const OPACITY: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 pub const BLUR: std::ops::RangeInclusive<u32> = 0..=40;
 pub const GUTTER: std::ops::RangeInclusive<u32> = 0..=100;
+pub const TEXT_SIZE: std::ops::RangeInclusive<u32> = 6..=2000;
 /// Empty, or a color as "#rrggbb".
 pub fn is_background_color(value: &str) -> bool {
     value.is_empty()
@@ -332,6 +337,9 @@ pub fn from_json(raw: &str) -> Result<Settings, String> {
     }
     if !GUTTER.contains(&settings.gutter) {
         return Err("\"gutter\" must be between 0 and 100.".into());
+    }
+    if !TEXT_SIZE.contains(&settings.text_size) {
+        return Err("\"textSize\" must be between 6 and 2000.".into());
     }
     if !SETUP_STEPS.contains(&settings.setup_step.as_str()) {
         return Err("\"setupStep\" must be \"permission\", \"hotkeys\", \"tray\" or empty.".into());
@@ -429,6 +437,7 @@ mod tests {
         assert!(parsed.keep_running_in_background);
         assert_eq!(parsed.toast_position, "bottom-left");
         assert_eq!(parsed.gutter, 0);
+        assert_eq!(parsed.text_size, 26);
     }
 
     #[test]
@@ -504,6 +513,12 @@ mod tests {
         assert!(from_json(r#"{ "gutter": 101 }"#).is_err());
         assert!(from_json(r#"{ "gutter": -1 }"#).is_err());
         assert!(from_json(r#"{ "gutter": "24px" }"#).is_err());
+        assert!(from_json(r#"{ "textSize": 5 }"#).is_err());
+        assert!(from_json(r#"{ "textSize": 6 }"#).is_ok());
+        assert!(from_json(r#"{ "textSize": 2000 }"#).is_ok());
+        assert!(from_json(r#"{ "textSize": 2001 }"#).is_err());
+        assert!(from_json(r#"{ "textSize": -1 }"#).is_err());
+        assert!(from_json(r#"{ "textSize": "16px" }"#).is_err());
         assert!(from_json("[]").is_err());
     }
 }

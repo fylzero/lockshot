@@ -121,6 +121,7 @@ export function installMock() {
     blur: 4,
     backgroundColor: "#dedede",
     gutter: 0,
+    textSize: 26,
     onboarded: !location.hash.includes("setup"),
     setupStep: "",
   };
