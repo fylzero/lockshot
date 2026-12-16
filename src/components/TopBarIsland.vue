@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import { api } from "../api";
+import { useBarWindowDrag } from "../composables/useBarWindowDrag";
 import { vTabOverflow } from "../tabOverflow";
 import type { CaptureMode } from "../types";
 import type { TopBarAction, TopBarState, TopBarTab } from "../toolbar";
@@ -201,135 +202,20 @@ onBeforeUnmount(() => {
 
 /* ---- Dragging the editor window from anywhere on the top bar ---- */
 
-const DRAG_THRESHOLD = 4;
-let dragDblClickAt: { x: number; y: number } | null = null;
-let pendingDrag: { x: number; y: number } | null = null;
-let suppressClickTimer: ReturnType<typeof setTimeout> | undefined;
-let suppressNextClick = false;
-
-function isImmediateDragTarget(event: MouseEvent) {
-  const target = event.target as HTMLElement | null;
-  if (!target) return false;
-  if (target.closest(".top-bar-drag")) return true;
-  return (
-    target.classList.contains("top-bar-island") ||
-    target.classList.contains("top-bar-tabs") ||
-    target.classList.contains("top-bar-divider") ||
-    target.classList.contains("top-bar-tools")
-  );
-}
-
-function clearPendingDrag() {
-  pendingDrag = null;
-  window.removeEventListener("mousemove", onPendingDragMove, true);
-  window.removeEventListener("mouseup", onPendingDragEnd, true);
-  window.removeEventListener("blur", onPendingDragEnd);
-}
-
-function scheduleClearSuppressClick() {
-  clearTimeout(suppressClickTimer);
-  suppressClickTimer = setTimeout(() => {
-    suppressNextClick = false;
-  }, 100);
-}
-
-function onDragMouseUp() {
-  window.removeEventListener("mouseup", onDragMouseUp, true);
-  window.removeEventListener("blur", onDragMouseUp);
-  /* Clear only after mouseup so drags longer than a fraction of a second still
-     suppress the trailing click on release (when the pointer is still over the button). */
-  scheduleClearSuppressClick();
-}
-
-function onPendingDragEnd() {
-  clearPendingDrag();
-}
-
-function armSuppressClick() {
-  suppressNextClick = true;
-  clearTimeout(suppressClickTimer);
-  window.addEventListener("mouseup", onDragMouseUp, true);
-  window.addEventListener("blur", onDragMouseUp);
-}
-
-function onBarClickCapture(event: MouseEvent) {
-  if (!suppressNextClick) return;
-  suppressNextClick = false;
-  clearTimeout(suppressClickTimer);
-  window.removeEventListener("mouseup", onDragMouseUp, true);
-  window.removeEventListener("blur", onDragMouseUp);
-  event.preventDefault();
-  event.stopPropagation();
-}
-
-function onPendingDragMove(event: MouseEvent) {
-  if (!pendingDrag) return;
-  if ((event.buttons & 1) === 0) {
-    clearPendingDrag();
-    return;
-  }
-  if (Math.hypot(event.clientX - pendingDrag.x, event.clientY - pendingDrag.y) < DRAG_THRESHOLD) return;
-  clearPendingDrag();
-  armSuppressClick();
-  void api.startWindowDrag().catch(() => {});
-}
-
-function onBarMouseDown(event: MouseEvent) {
-  if (event.button !== 0) return;
-  /* A fresh press always starts clean. */
-  suppressNextClick = false;
-  clearTimeout(suppressClickTimer);
-  window.removeEventListener("mouseup", onDragMouseUp, true);
-  window.removeEventListener("blur", onDragMouseUp);
-
-  const target = event.target as HTMLElement | null;
-  if (!target || target.closest("input, textarea, .menu-pop")) return;
-
-  if (isImmediateDragTarget(event)) {
-    if (event.detail === 2) {
-      dragDblClickAt = { x: event.clientX, y: event.clientY };
-      return;
-    }
-    if (event.detail !== 1) return;
-    dragDblClickAt = null;
-    event.preventDefault();
-    void api.startWindowDrag().catch(() => {});
-    return;
-  }
-
-  /* On tabs and buttons, wait for a small pointer move before starting a window drag
-     so normal clicks and double-click-to-rename keep working untouched. */
-  if (event.detail !== 1) {
-    clearPendingDrag();
-    return;
-  }
-  pendingDrag = { x: event.clientX, y: event.clientY };
-  window.addEventListener("mousemove", onPendingDragMove, true);
-  window.addEventListener("mouseup", onPendingDragEnd, true);
-  window.addEventListener("blur", onPendingDragEnd);
-}
-
-function onBarMouseUp(event: MouseEvent) {
-  clearPendingDrag();
-  if (!dragDblClickAt) return;
-  const start = dragDblClickAt;
-  dragDblClickAt = null;
-  if (
-    event.button === 0 &&
-    event.detail === 2 &&
-    event.clientX === start.x &&
-    event.clientY === start.y &&
-    isImmediateDragTarget(event)
-  ) {
+const { onBarClickCapture, onBarMouseDown, onBarMouseUp } = useBarWindowDrag({
+  ignoreSelector: "input, textarea, .menu-pop",
+  isImmediateTarget(target) {
+    if (target.closest(".top-bar-drag")) return true;
+    return (
+      target.classList.contains("top-bar-island") ||
+      target.classList.contains("top-bar-tabs") ||
+      target.classList.contains("top-bar-divider") ||
+      target.classList.contains("top-bar-tools")
+    );
+  },
+  onToggleMaximize() {
     emit("action", { type: "toggleMaximize" });
-  }
-}
-
-onBeforeUnmount(() => {
-  clearPendingDrag();
-  window.removeEventListener("mouseup", onDragMouseUp, true);
-  window.removeEventListener("blur", onDragMouseUp);
-  clearTimeout(suppressClickTimer);
+  },
 });
 </script>
 

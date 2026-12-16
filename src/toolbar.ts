@@ -115,7 +115,8 @@ export type ZoomAction =
   | { type: "set"; zoom: number }
   | { type: "wheel"; dy: number }
   | { type: "fit" }
-  | { type: "actual" };
+  | { type: "actual" }
+  | { type: "toggleMaximize" };
 
 /** What the file icon and its menu show. */
 export interface FileState {

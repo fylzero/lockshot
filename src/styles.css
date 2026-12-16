@@ -1037,6 +1037,8 @@ button.link.open-folder {
   background: var(--bg-raised);
   box-shadow: 0 6px 18px var(--shadow);
   font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .zoom-controls button {

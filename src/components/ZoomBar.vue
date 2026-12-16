@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useBarWindowDrag } from "../composables/useBarWindowDrag";
 import { modKey } from "../platform";
 import { sliderToZoom, zoomToSlider, type ZoomAction, type ZoomState } from "../toolbar";
 
@@ -72,10 +73,32 @@ function onWheel(event: WheelEvent) {
   const dy = Math.max(-100, Math.min(100, event.deltaY * unit));
   emit("action", { type: "wheel", dy });
 }
+
+/* ---- Dragging the editor window from anywhere on the zoom bar ---- */
+
+const { onBarClickCapture, onBarMouseDown, onBarMouseUp } = useBarWindowDrag({
+  ignoreSelector: "input, .zoom-slider-wrap",
+  isImmediateTarget(target) {
+    return (
+      target.classList.contains("zoom-controls") ||
+      target.classList.contains("zoom-percent") ||
+      target.classList.contains("zoom-size")
+    );
+  },
+  onToggleMaximize() {
+    emit("action", { type: "toggleMaximize" });
+  },
+});
 </script>
 
 <template>
-  <div ref="root" class="zoom-controls">
+  <div
+    ref="root"
+    class="zoom-controls"
+    @click.capture="onBarClickCapture"
+    @mousedown="onBarMouseDown"
+    @mouseup="onBarMouseUp"
+  >
     <button title="Zoom out" @click="emit('action', { type: 'out' })">−</button>
     <div
       class="zoom-slider-wrap"

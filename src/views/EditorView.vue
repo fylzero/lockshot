@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { writeImage } from "@tauri-apps/plugin-clipboard-manager";
 import { emit as emitEvent, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import Icon from "../components/Icon.vue";
 import ToolIsland from "../components/ToolIsland.vue";
 import ZoomBar from "../components/ZoomBar.vue";
@@ -1326,6 +1327,7 @@ function onZoomAction(action: ZoomAction) {
   else if (action.type === "set") setZoom(action.zoom);
   else if (action.type === "wheel") wheelZoom(action.dy, 0.0025);
   else if (action.type === "actual") setZoom(1);
+  else if (action.type === "toggleMaximize") void getCurrentWindow().toggleMaximize().catch(() => {});
   else {
     fitMode.value = true;
     fit();

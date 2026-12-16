@@ -13,6 +13,7 @@ export const CHANGELOG: ChangelogRelease[] = [
       "Resizing a text annotation by dragging its corner handle now shows a live px readout beside the handle, sticks as the default size for new text fields, and saves to settings.json (textSize) so it persists across restarts. Picking a preset from the Size menu while using or editing text updates it too, while resizing arrows or shapes leaves your text size untouched.",
       "Raised the minimum dragged text size to 6px at 100% zoom across both 1x and Retina displays so text can no longer shrink down to an unreadable sliver.",
       "Opening a screenshot in the editor no longer flashes an empty background before the image appears: the window waits until the capture has loaded, sized, and painted its first frame before becoming visible.",
+      "Click and drag anywhere on the bottom zoom bar (except the zoom slider) to move the editor window—both when it floats below the window on macOS and when docked inside—matching the top bar, and double-click its non-button areas to maximize or restore.",
     ],
   },
   {
