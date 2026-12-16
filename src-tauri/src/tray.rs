@@ -94,8 +94,7 @@ fn tooltip(settings: &Settings) -> &'static str {
 
 pub fn build(app: &AppHandle, settings: &Settings) -> tauri::Result<TrayIcon> {
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon()?)
-        .icon_as_template(cfg!(target_os = "macos"))
+        .icon_templated(icon()?)
         .tooltip(tooltip(settings))
         .menu(&menu(app, settings)?)
         .show_menu_on_left_click(true)

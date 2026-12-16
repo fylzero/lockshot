@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Only run Rust formatting when staged Rust files are part of this commit.
+staged_rs=()
+while IFS= read -r -d '' file; do
+  staged_rs+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACM -z -- 'src-tauri/*.rs' 'src-tauri/**/*.rs')
+
+if [ ${#staged_rs[@]} -eq 0 ]; then
+  exit 0
+fi
+
+# If any staged .rs file also has unstaged edits, check without mutating the working tree.
+unstaged_overlap=$(git diff --name-only -- "${staged_rs[@]}")
+if [ -n "$unstaged_overlap" ]; then
+  if ! cargo fmt --manifest-path src-tauri/Cargo.toml --check; then
+    echo ""
+    echo "pre-commit: Rust formatting check failed (and staged files have unstaged changes)."
+    echo "Run 'bun run fmt' to format, then stage and commit again."
+    exit 1
+  fi
+  exit 0
+fi
+
+# Otherwise auto-format and re-stage so formatting never breaks CI.
+cargo fmt --manifest-path src-tauri/Cargo.toml
+git add -- "${staged_rs[@]}"

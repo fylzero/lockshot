@@ -110,8 +110,8 @@ pub fn show_main_for_capture(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let already_visible = window.is_visible().unwrap_or(false)
-        && !window.is_minimized().unwrap_or(false);
+    let already_visible =
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
     if already_visible {
         if !is_capture_reveal_pending() {
             show_main(app, None);
@@ -168,7 +168,7 @@ pub fn show_main_for_capture(app: &AppHandle) {
             }
             CaptureReveal::PaintReady => {
                 /* On macOS, order on screen at alpha 0 briefly so WebKit
-                   commits the already-painted canvas before alpha becomes 1. */
+                commits the already-painted canvas before alpha becomes 1. */
                 platform::show_main_hidden(&window);
                 let reveal_app = handle.clone();
                 std::thread::spawn(move || {
