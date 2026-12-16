@@ -851,6 +851,7 @@ fn place(main: &WebviewWindow, panel: Panel, layout: &Layout) -> Option<Spot> {
         });
     }
     if !main.is_visible().ok()?
+        || crate::is_capture_reveal_pending()
         || main.is_minimized().ok()?
         || main.is_fullscreen().ok()?
         || main.is_maximized().ok()?

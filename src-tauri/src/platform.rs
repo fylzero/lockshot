@@ -1988,7 +1988,7 @@ mod mac_activation {
         }
     }
 
-    fn activate_self_now() {
+    pub(super) fn activate_self_now() {
         unsafe {
             let current: *mut AnyObject =
                 msg_send![class!(NSRunningApplication), currentApplication];
@@ -2137,6 +2137,79 @@ where
 {
     let _ = app.run_on_main_thread(show);
 }
+
+/**
+ * Order the main window onto the screen fully transparent on macOS so WebKit
+ * lays out, resizes, and paints the new screenshot before the user sees it
+ * (issue #69). Must be called on the main thread.
+ */
+#[cfg(target_os = "macos")]
+pub fn show_main_hidden(window: &tauri::WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    if let Ok(ptr) = window.ns_window() {
+        let ns_window = ptr as *mut AnyObject;
+        if !ns_window.is_null() {
+            unsafe {
+                let _: () = msg_send![ns_window, setAlphaValue: 0.0_f64];
+                let _: () = msg_send![ns_window, orderFrontRegardless];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_main_hidden(_window: &tauri::WebviewWindow) {}
+
+/// Make the main window opaque, bring it to the front, and focus it once its
+/// capture frame has rendered. Must be called on the main thread.
+#[cfg(target_os = "macos")]
+pub fn reveal_main_window(window: &tauri::WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    if let Ok(ptr) = window.ns_window() {
+        let ns_window = ptr as *mut AnyObject;
+        if !ns_window.is_null() {
+            unsafe {
+                let _: () = msg_send![ns_window, setAlphaValue: 1.0_f64];
+                let _: () = msg_send![ns_window, invalidateShadow];
+            }
+        }
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    mac_activation::activate_self_now();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn reveal_main_window(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// Restore full opacity on the main window (for normal shows and after hiding
+/// so an earlier deferred capture reveal can never leave it invisible).
+/// Must be called on the main thread.
+#[cfg(target_os = "macos")]
+pub fn ensure_main_opaque(window: &tauri::WebviewWindow) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    if let Ok(ptr) = window.ns_window() {
+        let ns_window = ptr as *mut AnyObject;
+        if !ns_window.is_null() {
+            unsafe {
+                let _: () = msg_send![ns_window, setAlphaValue: 1.0_f64];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn ensure_main_opaque(_window: &tauri::WebviewWindow) {}
 
 /**
  * Give an unbundled dev binary its proper name in Cmd+Tab, the Dock and

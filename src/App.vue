@@ -4,11 +4,12 @@ import { emit as emitEvent, listen, type UnlistenFn } from "@tauri-apps/api/even
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import TabBar from "./components/TabBar.vue";
 import TopBarIsland from "./components/TopBarIsland.vue";
+import EditorView from "./views/EditorView.vue";
 import { useTabs } from "./tabs";
 import { isMac } from "./platform";
 import Modal from "./components/Modal.vue";
@@ -54,7 +55,6 @@ const CAPTURE_ITEMS: { mode: CaptureMode; label: string }[] = [
 
 const router = useRouter();
 const route = useRoute();
-const EditorView = defineAsyncComponent(() => import("./views/EditorView.vue"));
 
 const { tabs, active: activeTab, activate: activateTab, close: closeTab } = useTabs(router, route);
 /** Every view except Home/Onboarding and hidden /idle uses the slim floating top bar. */

@@ -183,6 +183,12 @@ function rememberTextSize(sizePx: number) {
 
 /* ---- Loading ---- */
 
+/** The image has not been shown yet: size the window to it when it first is. */
+let firstShow = false;
+
+/** A new image is being opened: hidden until its window size and zoom are settled. */
+const opening = ref(true);
+
 watch(
   () => props.capture.id,
   (id) => {
@@ -190,7 +196,11 @@ watch(
     image.value?.close();
     image.value = null;
     loadError.value = "";
-    if (!id) return;
+    opening.value = true;
+    if (!id) {
+      opening.value = false;
+      return;
+    }
     const { width: w, height: h } = props.capture;
     loadBitmap(`image/${id}`, w, h)
       .then(async (bitmap) => {
@@ -210,17 +220,15 @@ watch(
         if (settings.value?.copyOnCapture) void copy(true);
       })
       .catch(() => {
-        if (props.capture.id === id) loadError.value = "This capture is no longer available. Take a new one.";
+        if (props.capture.id === id) {
+          loadError.value = "This capture is no longer available. Take a new one.";
+          opening.value = false;
+          void api.revealMain().catch(() => {});
+        }
       });
   },
   { immediate: true },
 );
-
-/** The image has not been shown yet: size the window to it when it first is. */
-let firstShow = false;
-
-/** A new image is being opened: hidden until its window size and zoom are settled. */
-const opening = ref(false);
 
 /** Space around the image in CSS pixels, from Settings › Appearance. */
 const gutter = computed(() => settings.value?.gutter ?? 0);
@@ -272,6 +280,21 @@ const stageFits = computed(() => {
   return needW <= w && needH <= h;
 });
 
+/** Wait for the page to render a few frames, or give up after a moment. */
+function nextFrames(count: number) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 150);
+    const step = (left: number) =>
+      requestAnimationFrame(() => {
+        if (left <= 1) {
+          clearTimeout(timer);
+          resolve();
+        } else step(left - 1);
+      });
+    step(count);
+  });
+}
+
 /**
  * Show a newly loaded image at 1:1 (100%), with the window sized to hold it
  * and no scrollbars. Only an image too big for the window even at the
@@ -301,6 +324,12 @@ async function openImage() {
       fitMode.value = true;
       fit();
     }
+    /* Paint the canvas synchronously before revealing canvas-wrap so the first
+       visible frame already contains the screenshot instead of the stage
+       background (issue #69). */
+    await nextTick();
+    cancelAnimationFrame(frame);
+    paint();
   } finally {
     opening.value = false;
   }
@@ -320,7 +349,8 @@ async function openImage() {
       if (fitMode.value) recordStage(el);
     }
   }
-  draw();
+  await nextFrames(2);
+  void api.revealMain().catch(() => {});
 }
 
 function reset() {
@@ -490,11 +520,31 @@ async function sizeWindowToImage() {
 function windowResized(before: number[]) {
   return new Promise<void>((resolve) => {
     const started = performance.now();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+      resolve();
+    };
+    const timer = setTimeout(finish, 400);
+    const onResize = () => {
+      if (window.innerWidth !== before[0] || window.innerHeight !== before[1]) {
+        const rafTimer = setTimeout(finish, 32);
+        requestAnimationFrame(() => {
+          clearTimeout(rafTimer);
+          finish();
+        });
+      }
+    };
+    window.addEventListener("resize", onResize);
     const check = () => {
+      if (done) return;
       const changed = window.innerWidth !== before[0] || window.innerHeight !== before[1];
       if (changed || performance.now() - started > 400) {
         /* One more frame so the toolbar has wrapped at the new width. */
-        requestAnimationFrame(() => resolve());
+        requestAnimationFrame(finish);
       } else {
         requestAnimationFrame(check);
       }
@@ -1729,7 +1779,7 @@ onBeforeUnmount(() => {
       <ToolIsland v-if="!floating.tools" :state="toolbarState" @action="onToolbarAction" />
     </div>
 
-    <div ref="stage" class="stage" :class="{ fitted: stageFits }" :style="stageStyle" @mousedown="onStageMouseDown" @scroll="onStageScroll" @wheel="onWheel">
+    <div ref="stage" class="stage" :class="{ fitted: stageFits, loading: (!image || opening) && !loadError }" :style="stageStyle" @mousedown="onStageMouseDown" @scroll="onStageScroll" @wheel="onWheel">
       <p v-if="loadError" class="muted">{{ loadError }}</p>
       <div
         v-else-if="image"
@@ -1780,9 +1830,9 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <!-- Below the window instead, on macOS, while there's room for it there. -->
-      <ZoomBar v-if="image && !floating.zoom" :state="zoomState" @action="onZoomAction" />
+      <ZoomBar v-if="image && !opening && !floating.zoom" :state="zoomState" @action="onZoomAction" />
       <!-- Right of the window instead, on macOS, while there's room for it there. -->
-      <FilePanel v-if="image && !floating.file" ref="insideFile" :state="fileState" @action="onFileAction" />
+      <FilePanel v-if="image && !opening && !floating.file" ref="insideFile" :state="fileState" @action="onFileAction" />
     </div>
 
   </div>

@@ -27,6 +27,31 @@ use std::sync::Mutex;
 
 static PENDING_ROUTE: Mutex<Option<String>> = Mutex::new(None);
 
+/// State of a deferred main-window reveal while a new capture loads, sizes,
+/// and paints in the editor, so the window never flashes an empty background
+/// before the screenshot appears (issue #69).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureReveal {
+    Idle,
+    Preparing,
+    WaitingForPaint,
+    PaintReady,
+}
+
+static CAPTURE_REVEAL: Mutex<(CaptureReveal, u64)> = Mutex::new((CaptureReveal::Idle, 0));
+
+/// True while the main window is waiting for a new capture to finish painting
+/// before becoming visible (keeps floating panels hidden until reveal).
+pub fn is_capture_reveal_pending() -> bool {
+    CAPTURE_REVEAL.lock().unwrap().0 != CaptureReveal::Idle
+}
+
+fn cancel_capture_reveal() {
+    let mut state = CAPTURE_REVEAL.lock().unwrap();
+    state.0 = CaptureReveal::Idle;
+    state.1 = state.1.wrapping_add(1);
+}
+
 /// The route the window was last asked to show, cleared once read.
 #[tauri::command]
 fn take_pending_route() -> Option<String> {
@@ -49,6 +74,7 @@ pub fn show_main_then(
     route: Option<&str>,
     after_show: impl FnOnce() + Send + 'static,
 ) {
+    cancel_capture_reveal();
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -67,6 +93,7 @@ pub fn show_main_then(
          */
         platform::move_to_current_desktop(&window);
         placement::place_main(&handle, &window);
+        platform::ensure_main_opaque(&window);
         let _ = window.show();
         let _ = window.set_focus();
         toolbar::update(&handle);
@@ -74,11 +101,152 @@ pub fn show_main_then(
     });
 }
 
+/// Bring the main window forward for a newly delivered capture without
+/// flashing its empty background before the screenshot has painted (issue #69).
+/// When the window is already visible, focuses it immediately; when hidden or
+/// minimized, keeps it invisible (alpha 0 on macOS so WebKit still renders and
+/// resizes it) until the editor calls `reveal_main` (with a safety timeout).
+pub fn show_main_for_capture(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let already_visible = window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(false);
+    if already_visible {
+        if !is_capture_reveal_pending() {
+            show_main(app, None);
+        }
+        return;
+    }
+
+    let gen = {
+        let mut state = CAPTURE_REVEAL.lock().unwrap();
+        state.1 = state.1.wrapping_add(1);
+        state.0 = CaptureReveal::Preparing;
+        state.1
+    };
+
+    /* Never leave the window stuck invisible if the frontend fails to signal. */
+    let fallback_app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        reveal_main_gen(&fallback_app, Some(gen));
+    });
+
+    let handle = app.clone();
+    platform::promote_to_regular_then(app, move || {
+        let _ = window.unminimize();
+        platform::move_to_current_desktop(&window);
+        placement::place_main(&handle, &window);
+
+        let action = {
+            let mut state = CAPTURE_REVEAL.lock().unwrap();
+            if state.1 != gen {
+                return;
+            }
+            match state.0 {
+                CaptureReveal::Preparing => {
+                    state.0 = CaptureReveal::WaitingForPaint;
+                    CaptureReveal::WaitingForPaint
+                }
+                CaptureReveal::PaintReady => {
+                    if cfg!(target_os = "macos") {
+                        state.0 = CaptureReveal::WaitingForPaint;
+                        CaptureReveal::PaintReady
+                    } else {
+                        state.0 = CaptureReveal::Idle;
+                        CaptureReveal::Idle
+                    }
+                }
+                _ => return,
+            }
+        };
+
+        match action {
+            CaptureReveal::WaitingForPaint => {
+                platform::show_main_hidden(&window);
+            }
+            CaptureReveal::PaintReady => {
+                /* On macOS, order on screen at alpha 0 briefly so WebKit
+                   commits the already-painted canvas before alpha becomes 1. */
+                platform::show_main_hidden(&window);
+                let reveal_app = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    reveal_main_gen(&reveal_app, Some(gen));
+                });
+            }
+            CaptureReveal::Idle => {
+                platform::reveal_main_window(&window);
+                toolbar::update(&handle);
+            }
+            CaptureReveal::Preparing => {}
+        }
+    });
+}
+
+/// Called by the editor once a newly opened capture has been sized and painted
+/// into its canvas, making a deferred main window visible.
+pub fn reveal_main(app: &AppHandle) {
+    reveal_main_gen(app, None);
+}
+
+fn reveal_main_gen(app: &AppHandle, expected_gen: Option<u64>) {
+    let should_reveal = {
+        let mut state = CAPTURE_REVEAL.lock().unwrap();
+        if let Some(g) = expected_gen {
+            if state.1 != g {
+                return;
+            }
+        }
+        match state.0 {
+            CaptureReveal::Idle => false,
+            CaptureReveal::Preparing => {
+                if expected_gen.is_some() {
+                    state.0 = CaptureReveal::Idle;
+                    true
+                } else {
+                    state.0 = CaptureReveal::PaintReady;
+                    false
+                }
+            }
+            CaptureReveal::PaintReady => {
+                if expected_gen.is_some() {
+                    state.0 = CaptureReveal::Idle;
+                    true
+                } else {
+                    false
+                }
+            }
+            CaptureReveal::WaitingForPaint => {
+                state.0 = CaptureReveal::Idle;
+                true
+            }
+        }
+    };
+    if !should_reveal {
+        return;
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        platform::reveal_main_window(&window);
+        toolbar::update(&handle);
+    });
+}
+
 /// Back to living in the tray. On macOS that also drops the Dock icon.
 pub fn hide_main(app: &AppHandle) {
+    cancel_capture_reveal();
     platform::cancel_show_main();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            platform::ensure_main_opaque(&target);
+        });
     }
     toolbar::update(app);
     #[cfg(target_os = "macos")]
@@ -335,6 +503,7 @@ pub fn run() {
             commands::reregister_hotkeys,
             commands::set_system_screenshot_shortcuts,
             commands::hide_main,
+            commands::reveal_main,
             toolbar::toolbar_want,
             toolbar::toolbar_layout,
             toolbar::file_menu_layout,

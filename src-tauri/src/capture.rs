@@ -246,12 +246,13 @@ pub fn open_stored_many(app: &AppHandle, readies: Vec<CaptureReady>) {
         }
     }
     /* Deliver captures and mark editor panels wanted before showing main so
-    neither Home nor traffic lights flicker while switching to the editor. */
+    neither Home, traffic lights nor an empty background flicker while switching
+    to the editor. */
     for ready in &readies {
         let _ = app.emit_to("main", "capture-ready", ready);
     }
     crate::toolbar::prepare_capture(app);
-    crate::show_main(app, None);
+    crate::show_main_for_capture(app);
 }
 
 /// Open a stored capture in a new editor tab.

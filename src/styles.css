@@ -906,6 +906,12 @@ button.link.open-folder {
   background: rgb(var(--editor-rgb) / var(--editor-opacity, 1));
 }
 
+/* Keep the stage transparent until the capture has loaded and painted so its
+   background never flashes ahead of the screenshot (issue #69). */
+.stage.loading {
+  background: transparent;
+}
+
 .stage.fitted {
   overflow: hidden;
 }

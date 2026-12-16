@@ -566,6 +566,12 @@ pub fn hide_main(app: AppHandle) {
     crate::hide_main(&app);
 }
 
+/// Reveal the editor window once its newly opened capture has finished painting.
+#[tauri::command]
+pub fn reveal_main(app: AppHandle) {
+    crate::reveal_main(&app);
+}
+
 /// The save notice to show, for a toast window that just loaded.
 #[tauri::command]
 pub fn toast_pending(app: AppHandle) -> Option<crate::quick_save::Toast> {
