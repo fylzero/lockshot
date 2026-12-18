@@ -2222,6 +2222,7 @@ button.tab-version.active:hover:not(:disabled) {
   gap: 0.35rem;
   height: 1.65rem;
   padding: 0 0.45rem;
+  border: 1px solid transparent;
   border-radius: 6px;
   color: var(--muted);
   cursor: pointer;
@@ -2231,12 +2232,16 @@ button.tab-version.active:hover:not(:disabled) {
 :where(:root:not(.panel-page)) .top-bar-tab:hover,
 .top-bar-tab[data-pointer-over] {
   background: var(--bg-hover);
+  border-color: transparent;
   color: var(--text);
 }
 
-.top-bar-tab.active {
-  background: var(--bg-active);
-  color: var(--text);
+.top-bar-tab.active,
+:where(:root:not(.panel-page)) .top-bar-tab.active:hover,
+.top-bar-tab.active[data-pointer-over] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent-text);
 }
 
 .top-bar-tab-icon {
@@ -2290,6 +2295,17 @@ button.top-bar-tab-close[data-pointer-over]:not(:disabled) {
   background: color-mix(in srgb, currentColor 18%, transparent);
   border-color: transparent;
   color: var(--text);
+}
+
+.top-bar-tab.active .top-bar-tab-close {
+  color: var(--accent-text);
+  opacity: 0.75;
+}
+
+:where(:root:not(.panel-page)) .top-bar-tab.active button.top-bar-tab-close:hover:not(:disabled),
+.top-bar-tab.active button.top-bar-tab-close[data-pointer-over]:not(:disabled) {
+  color: var(--accent-text);
+  opacity: 1;
 }
 
 .menu-pop.top-bar-context-menu {

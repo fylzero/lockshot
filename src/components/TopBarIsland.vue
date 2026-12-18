@@ -242,6 +242,8 @@ const { onBarClickCapture, onBarMouseDown, onBarMouseUp } = useBarWindowDrag({
       </svg>
     </div>
 
+    <span v-if="state.tabs.length" class="top-bar-divider" aria-hidden="true" />
+
     <div v-tab-overflow class="top-bar-tabs">
       <div
         v-for="tab in state.tabs"
