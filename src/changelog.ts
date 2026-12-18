@@ -10,6 +10,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     version: "1.12.1",
     date: "December 18, 2026",
     notes: [
+      "Moved the Editor settings out of Settings › General into their own Settings › Editor tab, leaving General focused on app settings.",
       "Added an About card with the app icon to Settings › General and moved the GitHub link out of the top-right title bar into it, matching Airwave.",
       "Updated the Toast position picker in Settings › Appearance to match Airwave's compact 3×3 tile grid.",
       "Cleaned up the transparent app icon edges, bold dark outlines, smooth wordmark, and unified star bar so the icon renders crisply on light backgrounds.",

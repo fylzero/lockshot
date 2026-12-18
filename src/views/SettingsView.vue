@@ -71,6 +71,7 @@ function setToastPosition(position: ToastPosition) {
 
 const SECTIONS = [
   { id: "general", label: "General", icon: "settings" },
+  { id: "editor", label: "Editor", icon: "pen" },
   { id: "capture", label: "Capture", icon: "area" },
   { id: "scrolling", label: "Scrolling", icon: "scroll" },
   { id: "appearance", label: "Appearance", icon: "appearance" },
@@ -312,56 +313,9 @@ const EDITOR_KEYS = [
         <!-- General -->
       <template v-if="section === 'general'">
         <h2>General</h2>
-        <p class="muted">How the editor opens and Lockshot runs in the background.</p>
+        <p class="muted">How Lockshot starts, runs in the background, and stays up to date.</p>
 
         <div class="card">
-          <div class="card-title">Editor</div>
-          <div class="row">
-            <div class="row-label">
-              Open the editor on
-              <small>Lockshot always opens on the desktop you're on. Pick a screen to keep it there; if that screen is unplugged it opens where you captured.</small>
-            </div>
-            <div class="row-control">
-              <select v-model="settings.editorScreen" @change="saveSettingsSoon">
-                <option value="">The screen you captured on</option>
-                <option v-for="screen in screenOptions" :key="screen.value" :value="screen.value">{{ screen.label }}</option>
-              </select>
-            </div>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Resize the window to each capture
-              <small>The window grows or shrinks to show a capture or opened image at 1:1, up to the size of the screen.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.resizeWindowToCapture" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Always open captures at 1:1
-              <small>Show every pixel at its real size and scroll to see the rest. Off, a capture opens at 1:1 when it fits and is shrunk to fit when it doesn't.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.alwaysActualSize" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              Allow multiple screenshots in tabs
-              <small>Keep each capture open in its own tab. Off, taking or opening a new screenshot replaces the current one.</small>
-            </div>
-            <label class="switch">
-              <input v-model="settings.multipleTabs" type="checkbox" @change="saveSettingsSoon" />
-              <span />
-            </label>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">App</div>
           <div class="row">
             <div class="row-label">
               Launch at login
@@ -430,6 +384,57 @@ const EDITOR_KEYS = [
               suite alongside Shipyard, Recon, Dispatch, Conduit, and Airwave.
             </p>
             <p class="muted small-copy">MIT License · Copyright © 2026 RazorKode LLC</p>
+          </div>
+        </div>
+      </template>
+
+      <!-- Editor -->
+      <template v-else-if="section === 'editor'">
+        <h2>Editor</h2>
+        <p class="muted">How the editor opens, sizes itself, and handles tabs.</p>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-label">
+              Open the editor on
+              <small>Lockshot always opens on the desktop you're on. Pick a screen to keep it there; if that screen is unplugged it opens where you captured.</small>
+            </div>
+            <div class="row-control">
+              <select v-model="settings.editorScreen" @change="saveSettingsSoon">
+                <option value="">The screen you captured on</option>
+                <option v-for="screen in screenOptions" :key="screen.value" :value="screen.value">{{ screen.label }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Resize the window to each capture
+              <small>The window grows or shrinks to show a capture or opened image at 1:1, up to the size of the screen.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.resizeWindowToCapture" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Always open captures at 1:1
+              <small>Show every pixel at its real size and scroll to see the rest. Off, a capture opens at 1:1 when it fits and is shrunk to fit when it doesn't.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.alwaysActualSize" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              Allow multiple screenshots in tabs
+              <small>Keep each capture open in its own tab. Off, taking or opening a new screenshot replaces the current one.</small>
+            </div>
+            <label class="switch">
+              <input v-model="settings.multipleTabs" type="checkbox" @change="saveSettingsSoon" />
+              <span />
+            </label>
           </div>
         </div>
       </template>
