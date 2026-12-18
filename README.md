@@ -66,6 +66,12 @@ These use the same digits as the macOS screenshot keys without fighting the syst
 
 ## Screenshots
 
+### Demo
+
+<p align="center">
+  <img src="docs/demo.gif" alt="Lockshot demo: marking up a capture with a box, steps, an arrow, a label, a highlight and pixelation, then switching the format to JPG" width="100%">
+</p>
+
 ### Home
 
 <p align="center">
@@ -77,7 +83,7 @@ Start any capture with one click, see its hotkey at a glance, or open an image t
 ### Annotation Editor
 
 <p align="center">
-  <img src="docs/screenshots/02-editor.png" alt="Editor with floating tool column, zoom slider and file icon, showing a dashboard capture marked up with a box, numbered steps, an arrow, a text label, a highlight and pixelated email addresses" width="100%">
+  <img src="docs/screenshots/02-editor.png" alt="Editor with floating top bar, tool column, zoom slider and file icon, showing a dashboard capture marked up with a box, numbered steps, an arrow, a text label, a highlight and pixelated email addresses" width="100%">
 </p>
 
 Point things out with arrows, boxes, numbered steps, text and the highlighter, and pixelate anything private before you share it.
@@ -97,12 +103,6 @@ Double-click the tab to rename, click the file icon to save, copy or pick a form
 </p>
 
 Change any global hotkey, or hand Lockshot the system screenshot keys with step-by-step instructions.
-
-### Demo
-
-<p align="center">
-  <img src="docs/demo.gif" alt="Lockshot demo: marking up a capture with a box, steps, an arrow, a label, a highlight and pixelation, then switching the format to JPG" width="100%">
-</p>
 
 ## Download & Installation
 

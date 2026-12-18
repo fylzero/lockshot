@@ -42,12 +42,12 @@ SOCKET_ASIDE="$SOCKET.capture-aside"
 
 WINDOW_WIDTH=1440
 WINDOW_HEIGHT=900
-WINDOW_Y=80
-# macOS uses an overlay title bar (traffic lights sit inside the 39px tab bar),
-# so web content starts at the very top of the window.
+WINDOW_Y=130
+# macOS uses an overlay title bar and a floating top bar above the window,
+# so web content starts at the very top of the main window.
 REF_VIEW_HEIGHT=900
 TITLE_BAR="${LOCKSHOT_TITLE_BAR:-0}"
-TAB_BAR_HEIGHT=39
+TAB_BAR_HEIGHT=0
 # The demo image is 2400x1320 pixels (1200x660 points at 2x). Updated from the
 # live window bounds after opening the image, since Lockshot resizes to fit it.
 DEMO_W=1200
@@ -246,8 +246,8 @@ type_text(){ osascript -e "tell application \"System Events\" to keystroke \"$1\
 press_return() { key_code 36 "$@"; }
 press_escape() { key_code 53 "$@"; }
 
-# Park the pointer over empty tab bar space so nothing shows a hover state.
-park_pointer() { "${MOUSE[@]}" move "$(sx $(( WIN_W / 2 )))" "$(sy 19)"; sleep 0.4; }
+# Park the pointer outside the window (above the floating file icon) so nothing shows a hover state.
+park_pointer() { "${MOUSE[@]}" move "$(( WIN_X + WIN_W + 100 ))" "$(( WIN_Y + 20 ))"; sleep 0.4; }
 
 capture() {
   local name="$1"
@@ -264,8 +264,8 @@ capture() {
 for _ in $(seq 1 40); do [[ -n "$(window_id)" ]] && break; sleep 0.5; done
 [[ -n "$(window_id)" ]] || die "Lockshot window did not appear"
 sleep 1.5
-app_sys_events "tell window 1 to set position to {$WINDOW_X, $WINDOW_Y}"
-app_sys_events "tell window 1 to set size to {$WINDOW_WIDTH, $WINDOW_HEIGHT}"
+app_sys_events "tell window \"Lockshot\" to set position to {$WINDOW_X, $WINDOW_Y}"
+app_sys_events "tell window \"Lockshot\" to set size to {$WINDOW_WIDTH, $WINDOW_HEIGHT}"
 sleep 1.5
 bring_to_front
 sync_main_window
@@ -273,17 +273,12 @@ success "Window ready (${WIN_W}x${WIN_H} at $WIN_X,$WIN_Y)"
 
 # The first click after launch can be swallowed while the window activates.
 park_pointer
-click $(( WIN_W / 2 )) 19 0.5
 
 # ----------------------------------------------------------- the editor -----
 open_demo_image() {
-  sync_main_window
-  click_c $(( WIN_W / 2 )) 620 1.5        # Open image… on Home
-  key "g" "command down, shift down" 0.8  # Go to folder in the open panel
-  type_text "$DEMO_IMAGE"
-  sleep 0.6
-  press_return 1
-  press_return 2
+  HOME="$ISOLATED_HOME" "$APP_BUNDLE/Contents/MacOS/lockshot" "$DEMO_IMAGE" >/dev/null 2>&1 || true
+  sleep 2.0
+  bring_to_front
   sync_main_window
   info "Editor window resized to ${WIN_W}x${WIN_H} at $WIN_X,$WIN_Y (image at $IMAGE_X,$IMAGE_Y)"
 }
@@ -313,7 +308,7 @@ annotate() {
   key "r"; img_drag 230 142 462 252 "$pace"                 # box the headline number
   key "n"; img_click 404 197 0.4                           # step 1 inside the box, clear of its edge
   key "a"; img_drag 662 302 562 316 "$pace"                 # arrow to the launch week bar
-  key "2"; key "t"; img_click 592 270 0.4                  # a small label above the arrow
+  key "t"; key "2"; img_click 592 270 0.4                  # a small label above the arrow
   type_text "Launch week"; press_return 0.3; press_escape 0.3; key "3"
   key "n"; img_click 548 304 0.4                           # step 2 on the bar
   key "h"; img_drag 398 125 534 125 "$pace"                 # highlight "updated 4 minutes ago"
@@ -344,12 +339,12 @@ if [[ "$ONLY_SHOT" != "demo" ]]; then
   [[ "$ONLY_SHOT" == "03-export" ]] && { success "Done."; exit 0; }
 
   # 4. Settings › Hotkeys
-  click $(( WIN_W - 18 )) 19 1.0  # Settings gear in the tab bar
-  app_sys_events "tell window 1 to set position to {$WINDOW_X, $WINDOW_Y}"
-  app_sys_events "tell window 1 to set size to {$WINDOW_WIDTH, $WINDOW_HEIGHT}"
+  key "," "command down" 1.0      # Settings via ⌘,
+  app_sys_events "tell window \"Lockshot\" to set position to {$WINDOW_X, $WINDOW_Y}"
+  app_sys_events "tell window \"Lockshot\" to set size to {$WINDOW_WIDTH, $WINDOW_HEIGHT}"
   sleep 1.0
   sync_main_window
-  click 84 130 1                  # Hotkeys
+  click 84 202 1                  # Hotkeys (6th item in sidebar)
   park_pointer
   capture 04-hotkeys
 fi
@@ -358,10 +353,10 @@ fi
 if [[ -z "$ONLY_SHOT" || "$ONLY_SHOT" == "demo" ]]; then
   info "Recording the demo GIF"
   if [[ -z "$ONLY_SHOT" ]]; then
-    # Close Settings and the marked-up tab, back to Home.
+    # Close Settings and the marked-up tab (hides back to idle), then open fresh.
     key "w" "command down" 0.8
     key "w" "command down" 0.8
-    click 105 19 1                # Home tab (past the macOS traffic lights)
+    sleep 0.5
   fi
   open_demo_image
   park_pointer
