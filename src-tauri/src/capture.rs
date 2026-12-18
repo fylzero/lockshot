@@ -69,6 +69,8 @@ pub struct CaptureState {
     /// Captures waiting to be opened if the editor page has not mounted yet.
     pending: Mutex<Vec<String>>,
     names: Mutex<HashMap<String, String>>,
+    /// Where each capture came from on screen (area/window rect, full-screen flag).
+    origins: Mutex<HashMap<String, crate::placement::CaptureOrigin>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -80,6 +82,9 @@ pub struct CaptureReady {
     /// For an opened file, its name without extension; captures get a
     /// name from the template in the editor instead.
     pub name: Option<String>,
+    /// True when this capture is an entire display (Capture Screen or a
+    /// click without dragging in Capture Area).
+    pub full_screen: bool,
 }
 
 /// What a capture overlay does with a click.
@@ -185,6 +190,23 @@ pub fn store(
     name: Option<String>,
     latest: bool,
 ) -> CaptureReady {
+    store_with_origin(
+        app,
+        image,
+        name,
+        latest,
+        crate::placement::CaptureOrigin::default(),
+    )
+}
+
+/// Keep a capture along with its on-screen origin (selected area / full-screen flag).
+pub fn store_with_origin(
+    app: &AppHandle,
+    image: RgbaImage,
+    name: Option<String>,
+    latest: bool,
+    origin: crate::placement::CaptureOrigin,
+) -> CaptureReady {
     let state = app.state::<CaptureState>();
     let id = uuid::Uuid::new_v4().to_string();
     let ready = CaptureReady {
@@ -192,10 +214,12 @@ pub fn store(
         width: image.width(),
         height: image.height(),
         name: name.clone(),
+        full_screen: origin.full_screen,
     };
     if let Some(name) = name {
         state.names.lock().unwrap().insert(id.clone(), name);
     }
+    state.origins.lock().unwrap().insert(id.clone(), origin);
     let mut images = state.images.lock().unwrap();
     /*
      * Each editor tab frees its capture when closed (release). This cap only
@@ -215,19 +239,31 @@ pub fn store(
     ready
 }
 
+/// Look up the on-screen origin stored for a capture id.
+pub fn origin_of(app: &AppHandle, id: &str) -> crate::placement::CaptureOrigin {
+    app.try_state::<CaptureState>()
+        .and_then(|state| state.origins.lock().unwrap().get(id).copied())
+        .unwrap_or_default()
+}
+
 /**
  * Hand a finished capture to the editor window and bring it forward, or,
  * with Save Without Editing on, write it straight to a file. Opened files
  * (which come with a name) always go to the editor.
  */
-fn deliver(app: &AppHandle, image: RgbaImage, name: Option<String>) {
+fn deliver(
+    app: &AppHandle,
+    image: RgbaImage,
+    name: Option<String>,
+    origin: crate::placement::CaptureOrigin,
+) {
     if name.is_none() {
         if let Some(settings) = crate::quick_save::enabled(app) {
             crate::quick_save::save(app, image, settings);
             return;
         }
     }
-    let ready = store(app, image, name, true);
+    let ready = store_with_origin(app, image, name, true, origin);
     open_stored(app, ready);
 }
 
@@ -236,6 +272,10 @@ pub fn open_stored_many(app: &AppHandle, readies: Vec<CaptureReady>) {
     if readies.is_empty() {
         return;
     }
+    let origin = readies
+        .last()
+        .map(|ready| origin_of(app, &ready.id))
+        .unwrap_or_default();
     {
         let state = app.state::<CaptureState>();
         let mut pending = state.pending.lock().unwrap();
@@ -252,7 +292,7 @@ pub fn open_stored_many(app: &AppHandle, readies: Vec<CaptureReady>) {
         let _ = app.emit_to("main", "capture-ready", ready);
     }
     crate::toolbar::prepare_capture(app);
-    crate::show_main_for_capture(app);
+    crate::show_main_for_capture(app, origin);
 }
 
 /// Open a stored capture in a new editor tab.
@@ -285,7 +325,15 @@ pub fn capture_screen(app: &AppHandle) -> Result<(), String> {
     };
     #[cfg(not(target_os = "macos"))]
     let image = monitor.capture_image().map_err(capture_err)?;
-    deliver(app, image, None);
+    deliver(
+        app,
+        image,
+        None,
+        crate::placement::CaptureOrigin {
+            area: None,
+            full_screen: true,
+        },
+    );
     Ok(())
 }
 
@@ -296,7 +344,7 @@ pub fn open_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> 
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .filter(|stem| !stem.is_empty());
-    deliver(app, image, name);
+    deliver(app, image, name, crate::placement::CaptureOrigin::default());
     Ok(())
 }
 
@@ -617,14 +665,36 @@ pub fn finish_area(
     session_id: &str,
     rect: Option<Rect>,
 ) -> Result<(), String> {
-    let image = take_shot(app, label, session_id)?.image;
+    let shot = take_shot(app, label, session_id)?;
+    let bounds = shot.bounds;
+    let image = shot.image;
     close_overlays(app);
 
-    let cropped = match rect {
-        None => Arc::try_unwrap(image).unwrap_or_else(|shared| (*shared).clone()),
-        Some(rect) => crop(&image, &rect),
+    let (cropped, origin) = match rect {
+        None => (
+            Arc::try_unwrap(image).unwrap_or_else(|shared| (*shared).clone()),
+            crate::placement::CaptureOrigin {
+                area: None,
+                full_screen: true,
+            },
+        ),
+        Some(rect) => {
+            let area = crate::placement::Rect {
+                x: bounds.x as f64 + rect.x.clamp(0.0, 1.0) * bounds.width as f64,
+                y: bounds.y as f64 + rect.y.clamp(0.0, 1.0) * bounds.height as f64,
+                width: rect.width.clamp(0.0, 1.0) * bounds.width as f64,
+                height: rect.height.clamp(0.0, 1.0) * bounds.height as f64,
+            };
+            (
+                crop(&image, &rect),
+                crate::placement::CaptureOrigin {
+                    area: Some(area),
+                    full_screen: false,
+                },
+            )
+        }
     };
-    deliver(app, cropped, None);
+    deliver(app, cropped, None, origin);
     Ok(())
 }
 
@@ -691,7 +761,21 @@ pub fn finish_window(
             },
         ),
     };
-    deliver(app, image, None);
+    let area = crate::placement::Rect {
+        x: shot.bounds.x as f64 + target.x.clamp(0.0, 1.0) * shot.bounds.width as f64,
+        y: shot.bounds.y as f64 + target.y.clamp(0.0, 1.0) * shot.bounds.height as f64,
+        width: target.width.clamp(0.0, 1.0) * shot.bounds.width as f64,
+        height: target.height.clamp(0.0, 1.0) * shot.bounds.height as f64,
+    };
+    deliver(
+        app,
+        image,
+        None,
+        crate::placement::CaptureOrigin {
+            area: Some(area),
+            full_screen: false,
+        },
+    );
     Ok(())
 }
 
@@ -775,6 +859,7 @@ pub fn release(app: &AppHandle, id: &str) {
     let state = app.state::<CaptureState>();
     state.images.lock().unwrap().remove(id);
     state.names.lock().unwrap().remove(id);
+    state.origins.lock().unwrap().remove(id);
     state.pending.lock().unwrap().retain(|item| item != id);
 }
 
@@ -784,6 +869,7 @@ pub fn take_pending(app: &AppHandle) -> Vec<CaptureReady> {
     let ids = std::mem::take(&mut *state.pending.lock().unwrap());
     let images = state.images.lock().unwrap();
     let names = state.names.lock().unwrap();
+    let origins = state.origins.lock().unwrap();
     ids.into_iter()
         .filter_map(|id| {
             let image = images.get(&id)?;
@@ -791,6 +877,7 @@ pub fn take_pending(app: &AppHandle) -> Vec<CaptureReady> {
                 width: image.width(),
                 height: image.height(),
                 name: names.get(&id).cloned(),
+                full_screen: origins.get(&id).is_some_and(|o| o.full_screen),
                 id,
             })
         })

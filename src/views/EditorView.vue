@@ -314,12 +314,17 @@ async function openImage() {
     await nextTick();
     if (settings.value?.resizeWindowToCapture) {
       await sizeWindowToImage();
+    } else if (settings.value?.editorPosition !== "last" || props.capture.fullScreen) {
+      await api.placeMainWindow(props.capture.id).catch(() => {});
     }
     if (!stage.value) return;
     const need = actualSizeNeed();
     measureStage();
     const box = stageBox();
-    if (settings.value?.alwaysActualSize || (need.w <= box.w && need.h <= box.h)) {
+    if (props.capture.fullScreen) {
+      fitMode.value = true;
+      fit();
+    } else if (settings.value?.alwaysActualSize || (need.w <= box.w && need.h <= box.h)) {
       setZoom(1);
     } else {
       fitMode.value = true;
@@ -337,7 +342,7 @@ async function openImage() {
   await nextTick();
   const el = stage.value;
   if (el) {
-    if (settings.value?.alwaysActualSize) {
+    if (settings.value?.alwaysActualSize && !props.capture.fullScreen) {
       /* A capture bigger than the window starts at the top left. */
       el.scrollTo(0, 0);
       centeredX = el.scrollWidth <= el.clientWidth;
@@ -484,6 +489,14 @@ const MIN_WINDOW = { width: 760, height: 520 };
  * difference. It stops once the image fits or the screen gives no more room.
  */
 async function sizeWindowToImage() {
+  if (props.capture.fullScreen) {
+    if (!stage.value || !view.value.w) return;
+    const image = actualSizeNeed();
+    const before = [window.innerWidth, window.innerHeight];
+    const resized = await api.sizeMainWindow(image.w, image.h, props.capture.id).catch(() => false);
+    if (resized) await windowResized(before);
+    return;
+  }
   let ask: { w: number; h: number } | null = null;
   for (let pass = 0; pass < 4; pass++) {
     if (!stage.value || !view.value.w) return;
@@ -500,7 +513,12 @@ async function sizeWindowToImage() {
     };
     if (ask === null) {
       ask = target;
-      if (ask.w === window.innerWidth && ask.h === window.innerHeight) return;
+      if (ask.w === window.innerWidth && ask.h === window.innerHeight) {
+        if (settings.value?.editorPosition !== "last") {
+          await api.sizeMainWindow(ask.w, ask.h, props.capture.id).catch(() => {});
+        }
+        return;
+      }
     } else {
       if (window.innerWidth >= need.w && window.innerHeight >= need.h) return;
       /* Ask for more by however much the page came up short. */
@@ -510,7 +528,7 @@ async function sizeWindowToImage() {
       };
     }
     const before = [window.innerWidth, window.innerHeight];
-    await api.sizeMainWindow(ask.w, ask.h).catch(() => {});
+    await api.sizeMainWindow(ask.w, ask.h, props.capture.id).catch(() => {});
     await windowResized(before);
     /* The screen would not give it any more room: Fit takes over. */
     if (window.innerWidth === before[0] && window.innerHeight === before[1]) return;

@@ -171,6 +171,36 @@ impl Shown {
     }
 }
 
+/// Minimum space (left, top, right, bottom) in logical points between the
+/// editor window and the work area edges for every floating panel to sit
+/// outside the editor. Uses measured sizes once available, with safe fallbacks
+/// before the first capture.
+pub fn floating_insets(app: &AppHandle) -> (f64, f64, f64, f64) {
+    if !cfg!(target_os = "macos") {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let state = app.try_state::<ToolbarState>();
+    let layouts = state.map(|s| s.0.lock().unwrap().panels.clone());
+    let island = |panel: Panel, fallback: (f64, f64)| -> (f64, f64) {
+        layouts
+            .as_ref()
+            .map(|p| p[panel.index()].island)
+            .filter(|&(w, h)| w > 0.0 && h > 0.0)
+            .unwrap_or(fallback)
+    };
+    let top_origin_y = layouts
+        .as_ref()
+        .map(|p| p[Panel::Top.index()].origin.1)
+        .filter(|&y| y > 0.0)
+        .unwrap_or(24.0);
+
+    let left = island(Panel::Tools, (52.0, 340.0)).0 + GAP + EDGE_MARGIN;
+    let right = island(Panel::File, (64.0, 72.0)).0 + GAP + EDGE_MARGIN;
+    let top = island(Panel::Top, (360.0, 40.0)).1 + GAP + EDGE_MARGIN.max(top_origin_y);
+    let bottom = island(Panel::Zoom, (240.0, 40.0)).1 + GAP + EDGE_MARGIN;
+    (left, top, right, bottom)
+}
+
 /// Mark editor panels and the floating top bar as wanted before `show_main`
 /// runs for a new capture, so `toolbar::update` never briefly un-hides traffic
 /// lights while the page switches from `/idle` to `/editor/<id>`.

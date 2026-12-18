@@ -50,8 +50,11 @@ export const api = {
   importSettingsJson: (path: string) => invoke<string>("import_settings_json", { path }),
   exportSettingsJson: (path: string) => invoke<void>("export_settings_json", { path }),
   screens: () => invoke<string[]>("screens"),
-  /** Size the window so its content area is width × height CSS pixels. */
-  sizeMainWindow: (width: number, height: number) => invoke<void>("size_main_window", { width, height }),
+  /** Size and position the window so its content area is width × height CSS pixels; returns whether the size changed. */
+  sizeMainWindow: (width: number, height: number, captureId?: string) =>
+    invoke<boolean>("size_main_window", { width, height, captureId }),
+  /** Position the window for a capture without resizing it. */
+  placeMainWindow: (captureId?: string) => invoke<void>("place_main_window", { captureId }),
   /** Drag the main window from its verified press event (macOS). */
   startWindowDrag: () => invoke<void>("start_window_drag"),
   permissionStatus: () => invoke<PermissionStatus>("permission_status"),

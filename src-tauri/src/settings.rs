@@ -109,6 +109,10 @@ pub struct Settings {
     /// Empty means the screen the capture was taken on (under the pointer).
     /// A screen that is not connected falls back to that too.
     pub editor_screen: String,
+    /// Where the editor window appears after a capture: "center" (centered on
+    /// screen), "capture" (over the captured area, centering full-screen
+    /// captures and opened files), or "last" (where the window was last left).
+    pub editor_position: String,
     /// Size the window to each capture that opens, up to the screen's size.
     pub resize_window_to_capture: bool,
     /// Open every capture at 1:1, even one too big for the window. Off, a
@@ -162,6 +166,7 @@ impl Default for Settings {
             keep_running_in_background: true,
             auto_check_updates: true,
             editor_screen: String::new(),
+            editor_position: "center".into(),
             resize_window_to_capture: true,
             always_actual_size: false,
             multiple_tabs: true,
@@ -239,6 +244,7 @@ pub fn to_json(settings: &Settings) -> Result<String, String> {
 }
 
 pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+pub const EDITOR_POSITIONS: [&str; 3] = ["center", "capture", "last"];
 pub const TOAST_POSITIONS: [&str; 9] = [
     "top-left",
     "top-center",
@@ -304,6 +310,12 @@ pub fn from_json(raw: &str) -> Result<Settings, String> {
     }
     if !THEMES.contains(&settings.theme.as_str()) {
         return Err(format!("\"theme\" must be one of {}.", THEMES.join(", ")));
+    }
+    if !EDITOR_POSITIONS.contains(&settings.editor_position.as_str()) {
+        return Err(format!(
+            "\"editorPosition\" must be one of {}.",
+            EDITOR_POSITIONS.join(", ")
+        ));
     }
     if !TOAST_POSITIONS.contains(&settings.toast_position.as_str()) {
         return Err(format!(
@@ -436,6 +448,7 @@ mod tests {
         assert!(parsed.launch_at_login);
         assert!(parsed.keep_running_in_background);
         assert_eq!(parsed.toast_position, "bottom-left");
+        assert_eq!(parsed.editor_position, "center");
         assert_eq!(parsed.gutter, 0);
         assert_eq!(parsed.text_size, 26);
     }
@@ -490,6 +503,10 @@ mod tests {
         assert!(from_json(r#"{ "jpegQuality": 0 }"#).is_err());
         assert!(from_json(r#"{ "jpegQuality": 300 }"#).is_err());
         assert!(from_json(r#"{ "theme": "blue" }"#).is_err());
+        assert!(from_json(r#"{ "editorPosition": "corner" }"#).is_err());
+        assert!(from_json(r#"{ "editorPosition": "capture" }"#).is_ok());
+        assert!(from_json(r#"{ "editorPosition": "center" }"#).is_ok());
+        assert!(from_json(r#"{ "editorPosition": "last" }"#).is_ok());
         assert!(from_json(r#"{ "toastPosition": "left" }"#).is_err());
         assert!(from_json(r#"{ "setupStep": "later" }"#).is_err());
         assert!(from_json(r#"{ "copyOnCapture": "yes" }"#).is_err());

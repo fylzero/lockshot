@@ -408,6 +408,19 @@ const EDITOR_KEYS = [
           </div>
           <div class="row">
             <div class="row-label">
+              Position the editor
+              <small>Where the window appears after a capture. Over the captured area opens right where you selected, and centers full-screen captures and opened images.</small>
+            </div>
+            <div class="row-control">
+              <select v-model="settings.editorPosition" @change="saveSettingsSoon">
+                <option value="center">Center of screen</option>
+                <option value="capture">Over the captured area</option>
+                <option value="last">Last window position</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label">
               Resize the window to each capture
               <small>The window grows or shrinks to show a capture or opened image at 1:1, up to the size of the screen.</small>
             </div>

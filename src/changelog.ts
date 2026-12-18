@@ -7,10 +7,13 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "1.12.1",
+    version: "1.13.0",
     date: "December 18, 2026",
     notes: [
+      "Added a Position the editor setting under Settings › Editor (editorPosition) to choose where the window appears after a capture: Center of screen (default), Over the captured area (opens right where you selected and centers full-screen captures and opened images), or Last window position. On macOS, window sizing and positioning apply in a single atomic frame update before reveal so the editor appears smoothly without flickering or jumping.",
+      "Full-screen captures (Capture Screen or clicking without dragging in Capture Area) now open in a slimmed-down, centered window instead of maximizing—leaving room for all floating bars—and default to Fit zoom instead of 1:1 so the capture clearly reads as a screenshot of the screen.",
       "Moved the Editor settings out of Settings › General into their own Settings › Editor tab, leaving General focused on app settings.",
+      "Added a drag handle separator and green active tab highlight to the floating top bar.",
       "Added an About card with the app icon to Settings › General and moved the GitHub link out of the top-right title bar into it, matching Airwave.",
       "Updated the Toast position picker in Settings › Appearance to match Airwave's compact 3×3 tile grid.",
       "Cleaned up the transparent app icon edges, bold dark outlines, smooth wordmark, and unified star bar so the icon renders crisply on light backgrounds.",

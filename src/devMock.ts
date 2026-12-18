@@ -112,6 +112,7 @@ export function installMock() {
     keepRunningInBackground: true,
     autoCheckUpdates: true,
     editorScreen: "",
+    editorPosition: "center",
     resizeWindowToCapture: true,
     alwaysActualSize: false,
     multipleTabs: true,

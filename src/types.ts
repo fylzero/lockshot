@@ -2,6 +2,7 @@ import type { ToastPosition } from "./toastPosition";
 
 export type { ToastPosition } from "./toastPosition";
 export type ThemePreference = "system" | "light" | "dark";
+export type EditorPosition = "center" | "capture" | "last";
 export type ResolvedTheme = "light" | "dark";
 export type ExportFormat = "png" | "jpg" | "heic" | "tiff" | "gif" | "bmp" | "pdf";
 export type HotkeyAction = "area" | "window" | "scroll" | "screen" | "editor";
@@ -46,6 +47,8 @@ export interface Settings {
   autoCheckUpdates: boolean;
   /** The screen the editor opens on; empty means the one you captured on. */
   editorScreen: string;
+  /** Where the editor appears after a capture: centered, over the captured area, or last position. */
+  editorPosition: EditorPosition;
   /** Size the window to each capture that opens, up to the screen's size. */
   resizeWindowToCapture: boolean;
   /** Open every capture at 1:1, even one too big for the window. */
@@ -95,6 +98,8 @@ export interface CaptureReady {
   height: number;
   /** Set for an image opened from disk: its file name without extension. */
   name?: string | null;
+  /** True when the capture is an entire display (Capture Screen or a click in Capture Area). */
+  fullScreen?: boolean;
 }
 
 /** A window Capture Window can pick, in fractions of the overlay's display. */

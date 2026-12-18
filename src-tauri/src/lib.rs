@@ -106,7 +106,7 @@ pub fn show_main_then(
 /// When the window is already visible, focuses it immediately; when hidden or
 /// minimized, keeps it invisible (alpha 0 on macOS so WebKit still renders and
 /// resizes it) until the editor calls `reveal_main` (with a safety timeout).
-pub fn show_main_for_capture(app: &AppHandle) {
+pub fn show_main_for_capture(app: &AppHandle, origin: placement::CaptureOrigin) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -137,7 +137,7 @@ pub fn show_main_for_capture(app: &AppHandle) {
     platform::promote_to_regular_then(app, move || {
         let _ = window.unminimize();
         platform::move_to_current_desktop(&window);
-        placement::place_main(&handle, &window);
+        placement::place_main_for_capture(&handle, &window, origin);
 
         let action = {
             let mut state = CAPTURE_REVEAL.lock().unwrap();
@@ -494,6 +494,7 @@ pub fn run() {
             commands::export_settings_json,
             commands::screens,
             commands::size_main_window,
+            commands::place_main_window,
             commands::start_window_drag,
             commands::permission_status,
             commands::request_screen_permission,

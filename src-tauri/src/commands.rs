@@ -68,6 +68,9 @@ pub fn update_settings(
     if !settings::SCROLL_OUTPUTS.contains(&next.scroll_output.as_str()) {
         next.scroll_output = "both".into();
     }
+    if !settings::EDITOR_POSITIONS.contains(&next.editor_position.as_str()) {
+        next.editor_position = "center".into();
+    }
     next.scroll_delay_ms = next.scroll_delay_ms.clamp(
         *settings::SCROLL_DELAY_MS.start(),
         *settings::SCROLL_DELAY_MS.end(),
@@ -491,12 +494,30 @@ pub fn export_settings_json(state: State<AppState>, path: String) -> Result<(), 
     std::fs::write(&path, raw).map_err(|err| format!("Could not write {path}: {err}"))
 }
 
-/// Size the main window to show `width` × `height` logical pixels of
-/// content, for a capture that just opened.
+/// Size and position the main window to show `width` × `height` logical pixels
+/// of content, for a capture that just opened.
 #[tauri::command]
-pub fn size_main_window(app: AppHandle, width: f64, height: f64) {
+pub fn size_main_window(
+    app: AppHandle,
+    width: f64,
+    height: f64,
+    capture_id: Option<String>,
+) -> bool {
+    app.get_webview_window("main").is_some_and(|window| {
+        crate::placement::size_main(&app, &window, width, height, capture_id.as_deref())
+    })
+}
+
+/// Position the main window for a capture without changing its size (used when
+/// "Resize the window to each capture" is off).
+#[tauri::command]
+pub fn place_main_window(app: AppHandle, capture_id: Option<String>) {
     if let Some(window) = app.get_webview_window("main") {
-        crate::placement::size_main(&window, width, height);
+        let origin = capture_id
+            .as_deref()
+            .map(|id| capture::origin_of(&app, id))
+            .unwrap_or_default();
+        crate::placement::place_main_for_capture(&app, &window, origin);
     }
 }
 
