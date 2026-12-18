@@ -100,7 +100,7 @@ pub struct ToolbarState(Mutex<State>);
 struct State {
     /// The editor is showing a capture, so it has tools/zoom/file panels to show.
     wanted_editor: bool,
-    /// The window wants the floating top bar (captures, Settings, Change Log).
+    /// The window wants the floating top bar (every visible view: Home, captures, Settings, Change Log).
     wanted_top: bool,
     panels: [Layout; 4],
     /// The floating file icon's menu, while open: its window's size, and
@@ -216,8 +216,8 @@ pub fn prepare_capture(app: &AppHandle) {
 }
 
 /// Whether the editor wants its side/bottom panels (`want`, while showing a
-/// capture) and the floating top bar (`top`, for captures, Settings and Change
-/// Log). Returns which of them float.
+/// capture) and the floating top bar (`top`, for every visible view). Returns
+/// which of them float.
 #[tauri::command]
 pub fn toolbar_want(app: AppHandle, want: bool, top: Option<bool>) -> Floating {
     {
@@ -306,9 +306,8 @@ fn on_main_sync_or_async(
     }
 }
 
-/// Hide macOS's standard window buttons (close/minimize/zoom) whenever the slim
-/// top bar is active (captures, Settings, Change Log — whether floating or
-/// docked inside), and show them on Home/Onboarding where the full tab bar shows.
+/// Hide macOS's standard window buttons (close/minimize/zoom). Every visible
+/// view uses the slim floating/docked top bar, so traffic lights stay hidden.
 #[cfg(target_os = "macos")]
 pub fn set_traffic_lights_hidden(main: &WebviewWindow, hidden: bool) {
     use objc2::msg_send;
@@ -370,7 +369,7 @@ pub fn update(app: &AppHandle) -> Floating {
     let floating = Floating::of(&next);
     let was = Floating::of(&layouts);
     if let Some(main) = main.as_ref() {
-        set_traffic_lights_hidden(main, wanted_top);
+        set_traffic_lights_hidden(main, true);
     }
     {
         let mut state = state.0.lock().unwrap();

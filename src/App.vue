@@ -6,7 +6,6 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import TabBar from "./components/TabBar.vue";
 import TopBarIsland from "./components/TopBarIsland.vue";
 import EditorView from "./views/EditorView.vue";
 import { useTabs } from "./tabs";
@@ -40,6 +39,7 @@ import {
   type Panel,
   type TopBarAction,
   type TopBarState,
+  type TopBarTab,
 } from "./toolbar";
 import { toastLayerClass } from "./toastPosition";
 import type { CaptureMode, CaptureReady, Settings } from "./types";
@@ -55,12 +55,12 @@ const router = useRouter();
 const route = useRoute();
 
 const { tabs, active: activeTab, activate: activateTab, close: closeTab } = useTabs(router, route);
-/** Every view except Home/Onboarding and hidden /idle uses the slim floating top bar. */
-const usesTopBar = computed(() => activeTab.value !== "home" && activeTab.value !== "idle");
+/** Every visible view (Home/Onboarding, captures, Settings, Change Log) uses the slim floating top bar. */
+const usesTopBar = computed(() => Boolean(settings.value) && activeTab.value !== "idle");
 const isIdle = computed(() => activeTab.value === "idle");
 
 /* On macOS the editor's tools, zoom bar and file icon float on captures,
-   while the top bar stays floating across captures, Settings and Change Log. */
+   while the top bar stays floating across every visible view. */
 if (isMac) {
   watch(
     () => [activeTab.value.startsWith("editor:"), usesTopBar.value] as const,
@@ -72,12 +72,11 @@ if (isMac) {
 }
 
 /**
- * ⌘W / Ctrl+W: close the active tab, working back toward Home; on Home, hide
- * the window (Lockshot keeps running in the menu bar / tray).
+ * ⌘W / Ctrl+W: close the active tab, working back toward Home; on Home or the
+ * last tab, hide the window (Lockshot keeps running in the menu bar / tray).
  */
 function closeActiveTabOrWindow() {
-  if (activeTab.value === "home" || activeTab.value === "idle") void api.hideMain();
-  else closeTab(activeTab.value);
+  closeTab(activeTab.value);
 }
 
 /* macOS sends ⌘W through the menu; elsewhere the page sees Ctrl+W itself. */
@@ -137,16 +136,19 @@ const topBarState = computed<TopBarState>(() => {
   const screenMax = typeof screen !== "undefined" && screen.availWidth ? screen.availWidth - 48 : 1200;
   /* When captures are open, keep only capture tabs in the pill — Settings and
      Change Log highlight their own icon/version button instead of adding a tab.
-     When no captures are open (e.g. opened from the tray), show the active
-     utility view so the pill still has a label and close × button. */
-  const visibleTabs = captures.value.length > 0 ? tabs.value.filter((t) => t.kind === "editor") : tabs.value;
+     When no captures are open (Home/Onboarding, or Settings/Change Log opened
+     from the tray), show the active view so the pill still has a label and
+     close × button. */
+  const visibleTabs: TopBarTab[] =
+    captures.value.length > 0
+      ? tabs.value
+          .filter((t) => t.kind === "editor")
+          .map((t) => ({ id: t.id, title: t.title, kind: t.kind, captureId: t.capture?.id ?? null }))
+      : activeTab.value === "home"
+        ? [{ id: "home", title: "Home", kind: "home", captureId: null }]
+        : tabs.value.map((t) => ({ id: t.id, title: t.title, kind: t.kind, captureId: t.capture?.id ?? null }));
   return {
-    tabs: visibleTabs.map((t) => ({
-      id: t.id,
-      title: t.title,
-      kind: t.kind,
-      captureId: t.capture?.id ?? null,
-    })),
+    tabs: visibleTabs,
     active: activeTab.value,
     appVersion: appVersion.value,
     changelogActive: route.path === "/changelog",
@@ -207,12 +209,18 @@ async function onTopBarAction(action: TopBarAction) {
       }
       break;
     case "changelog":
-      if (activeTab.value === "changelog" && captures.value.length > 0) closeTab("changelog");
-      else void router.push("/changelog");
+      if (activeTab.value === "changelog" && (captures.value.length > 0 || !settings.value?.onboarded)) {
+        closeTab("changelog");
+      } else {
+        void router.push("/changelog");
+      }
       break;
     case "settings":
-      if (activeTab.value === "settings" && captures.value.length > 0) closeTab("settings");
-      else activateTab("settings");
+      if (activeTab.value === "settings" && (captures.value.length > 0 || !settings.value?.onboarded)) {
+        closeTab("settings");
+      } else {
+        activateTab("settings");
+      }
       break;
     case "update":
       showPrompt();
@@ -340,8 +348,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="shell" :class="{ 'see-through': (settings?.opacity ?? 1) < 1, idle: isIdle || !settings }" :style="shellStyle">
-    <TabBar v-if="settings && activeTab === 'home'" />
-    <div v-else-if="usesTopBar && !floating.top && !activeCapture" class="top-bar-dock-strip">
+    <div v-if="usesTopBar && !floating.top && !activeCapture" class="top-bar-dock-strip">
       <TopBarIsland :state="topBarState" inline @action="onTopBarAction" />
     </div>
     <TopBarIsland v-else-if="usesTopBar && !floating.top && activeCapture" :state="topBarState" @action="onTopBarAction" />

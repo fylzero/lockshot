@@ -23,7 +23,7 @@ const emit = defineEmits<{ action: [action: TopBarAction] }>();
 const root = ref<HTMLElement | null>(null);
 defineExpose({ root });
 
-const TAB_ICONS: Record<TopBarTab["kind"], string> = {
+const TAB_ICONS: Record<Exclude<TopBarTab["kind"], "home">, string> = {
   editor: "image",
   settings: "settings",
   changelog: "changelog",
@@ -256,7 +256,16 @@ const { onBarClickCapture, onBarMouseDown, onBarMouseUp } = useBarWindowDrag({
         @auxclick.middle="emit('action', { type: 'close', id: tab.id })"
         @contextmenu.prevent.stop="openTabContextMenu($event, tab)"
       >
-        <Icon :name="TAB_ICONS[tab.kind]" class="top-bar-tab-icon" />
+        <svg v-if="tab.kind === 'home'" class="top-bar-tab-icon" viewBox="0 0 64 64" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 22V12a4 4 0 0 1 4-4h10" />
+            <path d="M42 8h10a4 4 0 0 1 4 4v10" />
+            <path d="M56 42v10a4 4 0 0 1-4 4H42" />
+            <path d="M22 56H12a4 4 0 0 1-4-4V42" />
+          </g>
+          <circle cx="32" cy="32" r="7" fill="currentColor" />
+        </svg>
+        <Icon v-else :name="TAB_ICONS[tab.kind]" class="top-bar-tab-icon" />
         <span v-if="tab.captureId && renamingId === tab.captureId" class="top-bar-tab-title tab-rename" :data-value="draft">
           <input
             ref="renameInput"

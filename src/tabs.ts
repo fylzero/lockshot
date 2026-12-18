@@ -76,7 +76,11 @@ export function useTabs(router: Router, route: RouteLocationNormalizedLoaded) {
 
   function close(id: TabId) {
     if (id === "home" || id === "idle") {
-      void api.hideMain();
+      void api.hideMain().finally(() => {
+        if (id === "home" && settings.value?.onboarded && tabs.value.length === 0 && active.value === "home") {
+          void router.replace("/idle");
+        }
+      });
       return;
     }
     const ids = tabs.value.map((t) => t.id);

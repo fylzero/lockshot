@@ -10,6 +10,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     version: "1.13.0",
     date: "December 18, 2026",
     notes: [
+      "Replaced the legacy full-width tab bar on Home and Onboarding with the slim floating top bar (and kept macOS traffic lights hidden across every view), so opening Lockshot from the menu bar or tray matches the rest of the app.",
       "Added a Position the editor setting under Settings › Editor (editorPosition) to choose where the window appears after a capture: Center of screen (default), Over the captured area (opens right where you selected and centers full-screen captures and opened images), or Last window position. On macOS, window sizing and positioning apply in a single atomic frame update before reveal so the editor appears smoothly without flickering or jumping.",
       "Full-screen captures (Capture Screen or clicking without dragging in Capture Area) now open in a slimmed-down, centered window instead of maximizing—leaving room for all floating bars—and default to Fit zoom instead of 1:1 so the capture clearly reads as a screenshot of the screen.",
       "Moved the Editor settings out of Settings › General into their own Settings › Editor tab, leaving General focused on app settings.",

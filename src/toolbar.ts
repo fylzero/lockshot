@@ -157,7 +157,7 @@ export type FileAction =
 export interface TopBarTab {
   id: string;
   title: string;
-  kind: "editor" | "settings" | "changelog";
+  kind: "home" | "editor" | "settings" | "changelog";
   captureId: string | null;
 }
 

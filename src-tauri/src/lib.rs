@@ -388,6 +388,7 @@ pub fn run() {
                 platform::install_window_drag(&main);
                 /* The window is see-through behind the image (Window opacity in Settings). */
                 corners::round(&main);
+                toolbar::set_traffic_lights_hidden(&main, true);
             }
             /*
              * A bundled build starts menu-bar-only straight away; its .app

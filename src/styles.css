@@ -1961,105 +1961,13 @@ button.link:hover {
   padding: 0.1rem 0.4rem;
 }
 
-/* ---- Tab bar (shared with Recon and Shipyard) ---- */
-
-.tab-bar {
-  display: flex;
-  align-items: stretch;
-  flex-shrink: 0;
-  background: var(--bg-deep);
-  border-bottom: 1px solid var(--border);
-  min-height: 38px;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.tab-list {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-}
-
-.tab-tools {
-  display: flex;
-  flex-shrink: 0;
-}
-
-.tab-tool,
-button.tab-tool:hover:not(:disabled),
-button.tab-tool:active {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 2.35rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted);
-}
-
-button.tab-tool:hover:not(:disabled) {
-  color: var(--text);
-}
-
-.tab-tool.active,
-button.tab-tool.active:hover:not(:disabled) {
-  background: var(--bg);
-  color: var(--text);
-}
-
-.tab-tool svg {
-  width: 1.05rem;
-  height: 1.05rem;
-  stroke-width: 1.5;
-}
-
-/* The version and the auto-fetch countdown sit as text among the tab tools. */
-.tab-version,
-button.tab-version:hover:not(:disabled),
-button.tab-version:active {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 0;
-  padding: 0 0.6rem;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-button.tab-version:hover:not(:disabled) {
-  color: var(--text);
-}
-
-.tab-version.active,
-button.tab-version.active:hover:not(:disabled) {
-  background: var(--bg);
-  color: var(--text);
-}
+/* ---- Floating / docked top bar ---- */
 
 .tab-version-prefix {
   opacity: 0.55;
 }
 
-.tab-tool svg.tab-tool-dots {
-  fill: currentColor;
-  stroke: none;
-}
-
-/* The ⋮ capture menu drops down from the tab bar, its right edge on the button's. */
+/* The ⋮ capture menu drops down from the top bar, its right edge on the button's. */
 .tab-menu {
   position: relative;
   display: flex;
@@ -2072,74 +1980,6 @@ button.tab-version.active:hover:not(:disabled) {
   z-index: 60;
   min-width: 13rem;
 }
-
-.tab {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 0.4rem;
-  padding: 0.4rem 0.75rem;
-  border-right: 1px solid var(--border);
-  color: var(--muted);
-  cursor: pointer;
-  user-select: none;
-}
-
-.tab.pinned {
-  justify-content: center;
-  min-width: 11.25rem;
-  padding-left: 1rem;
-  padding-right: 1rem;
-}
-
-.tab-icon {
-  width: 1.05rem;
-  height: 1.05rem;
-  stroke-width: 1.5;
-}
-
-.tab:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-.tab.active {
-  background: var(--bg);
-  color: var(--text);
-}
-
-.tab-title {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.15rem;
-  height: 1.15rem;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  border-radius: 4px;
-  line-height: 1;
-}
-
-.tab-close svg {
-  width: 0.72rem;
-  height: 0.72rem;
-  stroke-width: 2;
-}
-
-.tab-close:hover {
-  background: var(--bg-active);
-  color: var(--text);
-}
-
-/* ---- Floating / docked editor top bar ---- */
 
 .top-bar-island {
   position: relative;
@@ -2591,16 +2431,6 @@ button.top-bar-version.active[data-pointer-over]:not(:disabled) {
   margin-top: 1rem;
 }
 
-.tab-tool.update,
-button.tab-tool.update:hover:not(:disabled),
-button.tab-tool.update:active {
-  color: var(--good);
-}
-
-button.tab-tool.update:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--good) 12%, transparent);
-}
-
 /* Every tool is one height, so rows in the tool column line up. */
 .tool-island {
   --tool-height: 1.95rem;
@@ -2608,41 +2438,6 @@ button.tab-tool.update:hover:not(:disabled) {
 
 .tool-island .tool {
   height: var(--tool-height);
-}
-
-/* Home is an icon-only tab in the corner, and stays put at the left
-   while the other tabs scroll under it. */
-.tab.pinned {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  width: 42px;
-  min-width: 42px;
-  padding: 0 0 0 2px;
-  justify-content: center;
-  background: var(--bg-deep);
-}
-
-.tab.pinned:hover {
-  background: var(--bg-hover);
-}
-
-.tab.pinned.active {
-  background: var(--bg);
-}
-
-/* macOS: room for the window buttons, which sit inline at the left of the tab bar,
-   with a divider after them. The gap is part of the bar, so it drags the window. */
-.tab-bar.traffic-lights::before {
-  content: "";
-  flex: 0 0 84px;
-  border-right: 1px solid var(--border);
-}
-
-
-.tab.pinned .tab-icon.brand {
-  width: 1.15rem;
-  height: 1.15rem;
 }
 
 /* Setup steps on Home */
@@ -2797,25 +2592,13 @@ button.tab-tool.update:hover:not(:disabled) {
   --fade-right: var(--fade-size);
 }
 
-/* Home stays put at the left, so the left fade starts after it, and a tab
-   scrolled into view lands clear of Home and the fade, not under them. */
-.tab-list[data-tab-overflow] {
-  scroll-padding-inline-start: calc(42px + var(--fade-size));
-}
-
-.tab-list[data-tab-overflow][data-more-left] {
-  --fade-start: 42px;
-}
-
 /* Renaming a capture in its tab: the field grows with the name, in the tab's own type. */
-.tab-title.tab-rename,
 .top-bar-tab-title.tab-rename {
   display: inline-grid;
   /* Outset by the field's padding and border, so the name stays put and the tab keeps its height. */
   margin: calc(-0.1rem - 1px) calc(-0.3rem - 1px);
 }
 
-.tab-title.tab-rename::after,
 .top-bar-tab-title.tab-rename::after {
   content: attr(data-value) " ";
   grid-area: 1 / 1;
@@ -2825,7 +2608,6 @@ button.tab-tool.update:hover:not(:disabled) {
   border: 1px solid transparent;
 }
 
-.tab-title.tab-rename input,
 .top-bar-tab-title.tab-rename input {
   grid-area: 1 / 1;
   width: 100%;
