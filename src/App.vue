@@ -2,7 +2,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { emit as emitEvent, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -45,7 +44,6 @@ import {
 import { toastLayerClass } from "./toastPosition";
 import type { CaptureMode, CaptureReady, Settings } from "./types";
 
-const GITHUB_URL = "https://github.com/fylzero/lockshot";
 const CAPTURE_ITEMS: { mode: CaptureMode; label: string }[] = [
   { mode: "area", label: "Capture area" },
   { mode: "window", label: "Capture window" },
@@ -211,13 +209,6 @@ async function onTopBarAction(action: TopBarAction) {
     case "changelog":
       if (activeTab.value === "changelog" && captures.value.length > 0) closeTab("changelog");
       else void router.push("/changelog");
-      break;
-    case "github":
-      try {
-        await openUrl(GITHUB_URL);
-      } catch {
-        /* stay quiet if the OS cannot open the URL */
-      }
       break;
     case "settings":
       if (activeTab.value === "settings" && captures.value.length > 0) closeTab("settings");

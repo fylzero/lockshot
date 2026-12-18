@@ -193,7 +193,6 @@ export type TopBarAction =
   | { type: "copyName"; captureId: string; withExtension: boolean }
   | { type: "capture"; mode: CaptureMode }
   | { type: "changelog" }
-  | { type: "github" }
   | { type: "settings" }
   | { type: "update" }
   | { type: "toggleMaximize" };
