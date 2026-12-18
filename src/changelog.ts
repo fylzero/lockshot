@@ -7,6 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.12.1",
+    date: "December 18, 2026",
+    notes: [
+      "Cleaned up the transparent app icon edges, bold dark outlines, smooth wordmark, and unified star bar so the icon renders crisply on light backgrounds.",
+      "Enabled text selection on Change Log notes so entries can be copied cleanly, matching sibling apps.",
+    ],
+  },
+  {
     version: "1.12.0",
     date: "December 15, 2026",
     notes: [

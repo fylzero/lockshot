@@ -2427,6 +2427,8 @@ button.top-bar-version.active[data-pointer-over]:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .changelog-notes li {
