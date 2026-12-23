@@ -7,6 +7,13 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.13.1",
+    date: "December 22, 2026",
+    notes: [
+      "Populated the macOS About Lockshot dialog with the proper application icon, copyright notice, MIT license info, and website link.",
+    ],
+  },
+  {
     version: "1.13.0",
     date: "December 18, 2026",
     notes: [
