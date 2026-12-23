@@ -68,6 +68,8 @@ export interface Settings {
   gutter: number;
   /** Default text annotation size, in screen points (6–2000). */
   textSize: number;
+  /** Editor shortcut to duplicate selected annotation(s), e.g. "CmdOrCtrl+D"; empty disables it. */
+  duplicateHotkey: string;
   onboarded: boolean;
   /** "permission", "hotkeys" or "tray" while setup is in progress. */
   setupStep: string;

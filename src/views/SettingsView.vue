@@ -15,7 +15,7 @@ import { api, errorMessage } from "../api";
 import { env, saveSettingsSoon, settings, showToast, systemShortcuts } from "../store";
 import { ALL_FORMATS, FORMAT_INFO } from "../formats";
 import { DEFAULT_TEMPLATE, FILENAME_TOKENS, formatFilename } from "../filename";
-import { HOTKEY_ACTIONS, formatAccelerator, pcKeyboardPreset, systemClashes, systemPreset } from "../hotkeys";
+import { DEFAULT_DUPLICATE_HOTKEY, HOTKEY_ACTIONS, formatAccelerator, pcKeyboardPreset, systemClashes, systemPreset } from "../hotkeys";
 import { THEME_OPTIONS, resolvedTheme } from "../theme";
 import { fileManagerName, isMac, isWindows, modKey } from "../platform";
 import type { HotkeyAction, ToastPosition } from "../types";
@@ -146,6 +146,13 @@ async function setHotkey(action: HotkeyAction, accelerator: string) {
   } catch (err) {
     hotkeyError.value = errorMessage(err);
   }
+}
+
+function setDuplicateHotkey(accelerator: string) {
+  hotkeyError.value = "";
+  if (!settings.value) return;
+  settings.value.duplicateHotkey = accelerator;
+  saveSettingsSoon();
 }
 
 async function resetHotkeys() {
@@ -286,7 +293,7 @@ function onJsonKeydown(event: KeyboardEvent) {
 }
 
 const EDITOR_KEYS = [
-  ["V", "Select and move"], ["A", "Arrow"], ["L", "Line"], ["R", "Rectangle"], ["O", "Ellipse"],
+  ["V", "Select and move"], [`${modKey} click`, "Select multiple"], ["A", "Arrow"], ["L", "Line"], ["R", "Rectangle"], ["O", "Ellipse"],
   ["P", "Pen"], ["H", "Highlighter"], ["T", "Text"], ["N", "Numbered step"], ["B", "Pixelate"],
   ["C", "Crop"], ["1–4", "Stroke size"], ["⇧ drag", "Straight lines and strokes, squares"],
   [`${modKey}Z`, "Undo"], [`${modKey}⇧Z`, "Redo"], [`${modKey}C`, "Copy image"],
@@ -868,6 +875,28 @@ const EDITOR_KEYS = [
 
         <div class="card">
           <div class="card-title">In the editor</div>
+          <div class="row">
+            <div class="row-label">
+              Duplicate annotation
+              <small>Duplicates the selected annotation or annotations nearby. Right-clicking an annotation also offers Duplicate.</small>
+            </div>
+            <div class="row-control">
+              <HotkeyRecorder
+                :value="settings.duplicateHotkey"
+                label="Duplicate annotation"
+                @change="setDuplicateHotkey($event)"
+                @invalid="hotkeyError = $event"
+              />
+              <button
+                v-if="settings.duplicateHotkey !== DEFAULT_DUPLICATE_HOTKEY"
+                class="ghost"
+                title="Reset to default"
+                @click="setDuplicateHotkey(DEFAULT_DUPLICATE_HOTKEY)"
+              >
+                <Icon name="reset" />
+              </button>
+            </div>
+          </div>
           <div class="row" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.4rem 1rem">
             <div v-for="[k, label] in EDITOR_KEYS" :key="k" class="muted" style="display: flex; gap: 0.5rem; align-items: center">
               <kbd>{{ k }}</kbd> {{ label }}

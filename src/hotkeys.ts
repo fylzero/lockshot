@@ -1,6 +1,8 @@
 import { isMac } from "./platform";
 import type { HotkeyAction, Hotkeys, OsName, SystemShortcut } from "./types";
 
+export const DEFAULT_DUPLICATE_HOTKEY = "CmdOrCtrl+D";
+
 export const HOTKEY_ACTIONS: { id: HotkeyAction; label: string; hint: string }[] = [
   { id: "area", label: "Capture area", hint: "Drag to select part of a screen. Click without dragging for the whole screen." },
   { id: "window", label: "Capture window", hint: "Click a window to capture just that window, even if others overlap it." },
@@ -83,6 +85,42 @@ export function acceleratorKeys(accelerator: string, os: OsName = isMac ? "macos
 export function formatAccelerator(accelerator: string, os?: OsName) {
   const keys = acceleratorKeys(accelerator, os);
   return (os ?? (isMac ? "macos" : "windows")) === "macos" ? keys.join("") : keys.join("+");
+}
+
+/** Whether a KeyboardEvent matches an accelerator string such as "CmdOrCtrl+D". */
+export function matchesAccelerator(event: KeyboardEvent, accelerator: string): boolean {
+  if (!accelerator) return false;
+  const parts = accelerator.split("+").filter(Boolean);
+  const key = parts.pop();
+  if (!key) return false;
+
+  let wantCtrl = false;
+  let wantAlt = false;
+  let wantShift = false;
+  let wantMeta = false;
+  for (const mod of parts) {
+    const lower = mod.toLowerCase();
+    if (lower === "ctrl" || lower === "control") wantCtrl = true;
+    else if (lower === "alt" || lower === "option") wantAlt = true;
+    else if (lower === "shift") wantShift = true;
+    else if (lower === "cmd" || lower === "command" || lower === "super" || lower === "meta") wantMeta = true;
+    else if (lower === "cmdorctrl" || lower === "commandorcontrol") {
+      if (isMac) wantMeta = true;
+      else wantCtrl = true;
+    } else return false;
+  }
+
+  if (
+    event.ctrlKey !== wantCtrl ||
+    event.altKey !== wantAlt ||
+    event.shiftKey !== wantShift ||
+    event.metaKey !== wantMeta
+  ) {
+    return false;
+  }
+
+  const eventKey = event.code ? keyFromCode(event.code) : event.key;
+  return eventKey.toLowerCase() === key.toLowerCase();
 }
 
 /** The system's own screenshot keys, offered as one-click presets. */

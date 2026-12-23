@@ -63,6 +63,7 @@ import {
  */
 const props = defineProps<{ capture: CaptureDoc; active: boolean }>();
 import { api, errorMessage } from "../api";
+import { DEFAULT_DUPLICATE_HOTKEY, formatAccelerator, matchesAccelerator } from "../hotkeys";
 import { loadBitmap } from "../pixels";
 import { isMac } from "../platform";
 
@@ -103,7 +104,7 @@ const shapes = shallowRef<Shape[]>([]);
 const crop = ref<Rect | null>(null);
 /** The crop being drawn while the Crop tool is on; Apply commits it. */
 const pendingCrop = ref<Rect | null>(null);
-const selectedId = ref<number | null>(null);
+const selectedIds = ref<number[]>([]);
 const editing = ref<TextShape | null>(null);
 const editingText = ref("");
 const resizingText = ref<"edit" | "canvas" | null>(null);
@@ -111,6 +112,8 @@ const past = ref<{ shapes: Shape[]; crop: Rect | null }[]>([]);
 const future = ref<{ shapes: Shape[]; crop: Rect | null }[]>([]);
 /** Bumped to close the tool column's open menu, on a press elsewhere in the editor. */
 const closeMenus = ref(0);
+const canvasContextMenu = ref<HTMLElement | null>(null);
+const canvasContextMenuPos = ref<{ x: number; y: number } | null>(null);
 
 const image = shallowRef<ImageBitmap | null>(null);
 const loadError = ref("");
@@ -150,9 +153,14 @@ const outputSize = computed(() => {
   const r = tool.value === "crop" && pendingCrop.value ? pendingCrop.value : crop.value;
   return r ? { width: Math.round(r.w), height: Math.round(r.h) } : { width: width.value, height: height.value };
 });
-const selectedShape = computed(() => shapes.value.find((s) => s.id === selectedId.value) ?? null);
+const selectedShapes = computed(() => shapes.value.filter((s) => selectedIds.value.includes(s.id)));
+const selectedShape = computed(() => (selectedIds.value.length === 1 ? selectedShapes.value[0] ?? null : null));
 const canOutline = computed(
-  () => tool.value === "text" || !!editing.value || selectedShape.value?.kind === "text",
+  () => tool.value === "text" || !!editing.value || selectedShapes.value.some((s) => s.kind === "text"),
+);
+const duplicateHotkey = computed(() => settings.value?.duplicateHotkey ?? DEFAULT_DUPLICATE_HOTKEY);
+const duplicateShortcutLabel = computed(() =>
+  duplicateHotkey.value ? formatAccelerator(duplicateHotkey.value, env.os) : "",
 );
 
 function textSizePoints() {
@@ -363,11 +371,12 @@ function reset() {
   shapes.value = [];
   crop.value = null;
   pendingCrop.value = null;
-  selectedId.value = null;
+  selectedIds.value = [];
   past.value = [];
   future.value = [];
   editing.value = null;
   resizingText.value = null;
+  canvasContextMenuPos.value = null;
   centeredX = true;
   centeredY = true;
   zoomCenter = null;
@@ -391,7 +400,7 @@ function undo() {
   future.value.push({ shapes: shapes.value, crop: crop.value });
   shapes.value = prev.shapes;
   crop.value = prev.crop;
-  selectedId.value = null;
+  selectedIds.value = [];
   if (tool.value === "crop") pendingCrop.value = prev.crop && { ...prev.crop };
   draw();
 }
@@ -402,21 +411,52 @@ function redo() {
   past.value.push({ shapes: shapes.value, crop: crop.value });
   shapes.value = next.shapes;
   crop.value = next.crop;
-  selectedId.value = null;
+  selectedIds.value = [];
   if (tool.value === "crop") pendingCrop.value = next.crop && { ...next.crop };
   draw();
 }
 
 function deleteSelected() {
-  if (selectedId.value == null) return;
-  commit(shapes.value.filter((s) => s.id !== selectedId.value));
-  selectedId.value = null;
+  if (!selectedIds.value.length) return;
+  const ids = new Set(selectedIds.value);
+  commit(shapes.value.filter((s) => !ids.has(s.id)));
+  selectedIds.value = [];
+}
+
+function duplicateSelected() {
+  const selected = selectedShapes.value;
+  if (!selected.length || tool.value === "crop") return;
+  const step = Math.round(16 * dpr.value);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of selected) {
+    const b = bounds(s);
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }
+  const v = view.value;
+  const dx = maxX + step > v.x + v.w && minX - step >= v.x ? -step : step;
+  const dy = maxY + step > v.y + v.h && minY - step >= v.y ? -step : step;
+  let nextStep = Math.max(0, ...shapes.value.map((s) => (s.kind === "step" ? s.n : 0))) + 1;
+  const clones = selected.map((s) => {
+    const moved = translate(s, dx, dy);
+    if (moved.kind === "step") {
+      return { ...moved, id: newId(), n: nextStep++ };
+    }
+    return { ...moved, id: newId() };
+  });
+  commit([...shapes.value, ...clones]);
+  selectedIds.value = clones.map((c) => c.id);
 }
 
 function clearAll() {
   if (!shapes.value.length && !crop.value) return;
   commit([], null);
-  selectedId.value = null;
+  selectedIds.value = [];
   pendingCrop.value = null;
 }
 
@@ -601,6 +641,7 @@ function centerStageScroll() {
 }
 
 function onStageScroll() {
+  closeCanvasContextMenu();
   const el = stage.value;
   if (!el || opening.value || fitMode.value) return;
   if (!el.clientWidth || !el.clientHeight) return;
@@ -734,6 +775,7 @@ function wheelZoom(dy: number, sensitivity: number, anchor?: { clientX: number; 
 }
 
 function onWheel(event: WheelEvent) {
+  closeCanvasContextMenu();
   if (!(event.metaKey || event.ctrlKey || event.altKey)) return;
   event.preventDefault();
   if (event.deltaY === 0) return;
@@ -779,17 +821,19 @@ function paint() {
   if (draft) drawShape(ctx, draft);
 
   const line = Math.max(1, 1.5 / cssScale.value);
-  const selected = selectedShape.value;
-  if (selected && !editing.value && tool.value !== "crop") {
-    const b = bounds(selected);
+  const selected = selectedShapes.value;
+  if (selected.length && !editing.value && tool.value !== "crop") {
     const pad = 4 / cssScale.value;
     ctx.save();
     ctx.setLineDash([6 / cssScale.value, 4 / cssScale.value]);
     ctx.lineWidth = line;
     ctx.strokeStyle = "#118777";
-    ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+    for (const s of selected) {
+      const b = bounds(s);
+      ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+    }
     ctx.restore();
-    const corner = resizeCorner(selected);
+    const corner = selected.length === 1 ? resizeCorner(selected[0]) : null;
     if (corner) {
       /* Same look as the text box's resize dot. */
       const r = HANDLE_RADIUS / cssScale.value;
@@ -825,7 +869,7 @@ function paint() {
   }
 }
 
-watch([shapes, crop, pendingCrop, selectedId, tool, zoom], draw);
+watch([shapes, crop, pendingCrop, selectedIds, tool, zoom], draw);
 
 watch(
   () => [view.value.x, view.value.y, view.value.w, view.value.h],
@@ -910,8 +954,12 @@ function toolCursor() {
 let drag: {
   start: { x: number; y: number };
   moved: boolean;
-  /** Set when the press landed on an existing annotation, which then moves. */
+  /** Set while resizing a single annotation (corner, text scale, or stamp tip). */
   original?: Shape;
+  /** Set when moving one or more selected annotations. */
+  originals?: Shape[];
+  /** When plain-clicking inside a multi-selection, narrow to this id if not dragged. */
+  narrowToId?: number;
   /** Set while the Crop tool is drawing or moving the pending crop. */
   crop?: { mode: "draw" | "move"; before: Rect | null };
   /** Set while the resize dot is dragged: the point that stays put (a box's
@@ -925,12 +973,56 @@ let drag: {
   tip?: boolean;
 } | null = null;
 
+function closeCanvasContextMenu() {
+  canvasContextMenuPos.value = null;
+}
+
+function onCanvasContextMenu(event: MouseEvent) {
+  if (!image.value || editing.value || tool.value === "crop") {
+    closeCanvasContextMenu();
+    return;
+  }
+  const p = toImage(event);
+  const hit = topShapeAt(p.x, p.y);
+  if (!hit) {
+    closeCanvasContextMenu();
+    return;
+  }
+  closeMenus.value++;
+  if (!selectedIds.value.includes(hit.id)) {
+    selectedIds.value = [hit.id];
+    applyStyleFrom(hit);
+    draw();
+  }
+  canvasContextMenuPos.value = { x: event.clientX, y: event.clientY };
+  void nextTick(() => {
+    const el = canvasContextMenu.value;
+    const pos = canvasContextMenuPos.value;
+    if (!el || !pos) return;
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(8, Math.min(pos.x, window.innerWidth - rect.width - 8));
+    const y = Math.max(8, Math.min(pos.y, window.innerHeight - rect.height - 8));
+    canvasContextMenuPos.value = { x, y };
+  });
+}
+
+function contextDuplicate() {
+  closeCanvasContextMenu();
+  duplicateSelected();
+}
+
+function contextDelete() {
+  closeCanvasContextMenu();
+  deleteSelected();
+}
+
 function onPointerDown(event: PointerEvent) {
   if (event.button !== 0 || !image.value) return;
   /* Keep the browser from moving focus to the canvas, which would blur the
      text box this click may be about to open. */
   event.preventDefault();
   closeMenus.value++;
+  closeCanvasContextMenu();
   if (editing.value) {
     finishText();
     return;
@@ -977,16 +1069,35 @@ function onPointerDown(event: PointerEvent) {
   }
 
   /* Any tool grabs an annotation under the pointer: a click selects it,
-     a drag moves it. */
+     Cmd/Ctrl+click toggles it in a multi-selection, and a drag moves it. */
+  const multi = event.metaKey || event.ctrlKey;
   const hit = topShapeAt(p.x, p.y);
   if (hit) {
-    selectedId.value = hit.id;
+    if (multi) {
+      if (selectedIds.value.includes(hit.id)) {
+        selectedIds.value = selectedIds.value.filter((id) => id !== hit.id);
+        draw();
+        return;
+      }
+      selectedIds.value = [...selectedIds.value, hit.id];
+      applyStyleFrom(hit);
+      drag = { start: p, moved: false, originals: selectedShapes.value };
+      draw();
+      return;
+    }
+    if (selectedIds.value.includes(hit.id) && selectedIds.value.length > 1) {
+      drag = { start: p, moved: false, originals: selectedShapes.value, narrowToId: hit.id };
+      draw();
+      return;
+    }
+    selectedIds.value = [hit.id];
     applyStyleFrom(hit);
-    drag = { start: p, moved: false, original: hit };
+    drag = { start: p, moved: false, originals: [hit] };
     draw();
     return;
   }
-  selectedId.value = null;
+  if (multi) return;
+  selectedIds.value = [];
 
   switch (tool.value) {
     case "text":
@@ -1100,10 +1211,12 @@ function onPointerMove(event: PointerEvent) {
     shapes.value = shapes.value.map((s) => (s.id === aimed.id ? aimed : s));
     return;
   }
-  if (drag.original) {
+  if (drag.originals) {
     if (!drag.moved) return;
-    const moved = translate(drag.original, p.x - drag.start.x, p.y - drag.start.y);
-    shapes.value = shapes.value.map((s) => (s.id === moved.id ? moved : s));
+    const dx = p.x - drag.start.x;
+    const dy = p.y - drag.start.y;
+    const byId = new Map(drag.originals.map((s) => [s.id, translate(s, dx, dy)]));
+    shapes.value = shapes.value.map((s) => byId.get(s.id) ?? s);
     return;
   }
   if (!draft) return;
@@ -1140,7 +1253,7 @@ function onPointerMove(event: PointerEvent) {
 
 function onPointerUp() {
   if (!drag) return;
-  const { moved, original, crop: cropDrag, corner, textHeight } = drag;
+  const { moved, original, originals, narrowToId, crop: cropDrag, corner, textHeight } = drag;
   drag = null;
   if (resizingText.value === "canvas") resizingText.value = null;
 
@@ -1152,9 +1265,26 @@ function onPointerUp() {
     }
     return;
   }
+  if (originals) {
+    if (moved) {
+      /* The drag moved the shape(s) live; put the originals back so the
+         history entry records where they started. */
+      const now = shapes.value;
+      const byId = new Map(originals.map((s) => [s.id, s]));
+      shapes.value = now.map((s) => byId.get(s.id) ?? s);
+      commit(now);
+    } else if (narrowToId != null) {
+      selectedIds.value = [narrowToId];
+      const hit = originals.find((s) => s.id === narrowToId);
+      if (hit) applyStyleFrom(hit);
+    } else if (originals.length === 1 && tool.value === "text" && originals[0].kind === "text") {
+      startText(originals[0]);
+    }
+    return;
+  }
   if (original) {
     if (moved) {
-      /* The drag moved the shape live; put the original back so the
+      /* The drag resized the shape live; put the original back so the
          history entry records where it started. */
       const now = shapes.value;
       shapes.value = now.map((s) => (s.id === original.id ? original : s));
@@ -1163,8 +1293,6 @@ function onPointerUp() {
         const resized = now.find((s) => s.id === original.id);
         if (resized?.kind === "text") rememberTextSize(resized.size);
       }
-    } else if (!corner && tool.value === "text" && original.kind === "text") {
-      startText(original);
     }
     return;
   }
@@ -1217,10 +1345,11 @@ function restyleSelected(change: { color?: string; size?: number; outline?: Text
     if (change.outline) t.outline = change.outline;
     return;
   }
-  if (selectedId.value == null) return;
+  if (!selectedIds.value.length) return;
+  const ids = new Set(selectedIds.value);
   commit(
     shapes.value.map((s) => {
-      if (s.id !== selectedId.value) return s;
+      if (!ids.has(s.id)) return s;
       const next = { ...s } as Shape;
       if (change.color && next.kind !== "blur") next.color = change.color;
       if (change.outline && next.kind === "text") next.outline = change.outline;
@@ -1268,7 +1397,9 @@ function pickRedact(next: RedactMode) {
 function onWindowPointerDown(event: PointerEvent) {
   /* The floating file icon's menu is in another window: any press here is outside it. */
   fileMenuOpen.value = false;
-  if (!(event.target as HTMLElement | null)?.closest(".tool-island, .file-corner")) closeMenus.value++;
+  const target = event.target as HTMLElement | null;
+  if (!target?.closest(".canvas-context-menu")) closeCanvasContextMenu();
+  if (!target?.closest(".tool-island, .file-corner")) closeMenus.value++;
 }
 
 /* Dragging empty gutter space around the image moves the editor window and its panels together. */
@@ -1458,7 +1589,7 @@ function finishText() {
   const next = { ...t, text };
   commit(exists ? shapes.value.map((s) => (s.id === t.id ? next : s)) : [...shapes.value, next]);
   /* Leave it selected so the toolbar can still restyle it. */
-  selectedId.value = t.id;
+  selectedIds.value = [t.id];
 }
 
 function onTextKey(event: KeyboardEvent) {
@@ -1543,7 +1674,10 @@ function onDoubleClick(event: MouseEvent) {
   if (tool.value === "crop") return;
   const p = toImage(event);
   const hit = topShapeAt(p.x, p.y);
-  if (hit?.kind === "text") startText(hit);
+  if (hit?.kind === "text") {
+    selectedIds.value = [hit.id];
+    startText(hit);
+  }
 }
 
 /* ---- Output ---- */
@@ -1673,6 +1807,12 @@ function onKeyDown(event: KeyboardEvent) {
   const mod = event.metaKey || event.ctrlKey;
   const key = event.key.toLowerCase();
 
+  if (key === "escape" && canvasContextMenuPos.value) {
+    event.preventDefault();
+    closeCanvasContextMenu();
+    return;
+  }
+
   if (mod && key === "z") {
     event.preventDefault();
     event.shiftKey ? redo() : undo();
@@ -1695,13 +1835,16 @@ function onKeyDown(event: KeyboardEvent) {
     event.preventDefault();
     fitMode.value = true;
     fit();
+  } else if (matchesAccelerator(event, duplicateHotkey.value)) {
+    event.preventDefault();
+    if (selectedIds.value.length && tool.value !== "crop") duplicateSelected();
   } else if (key === "escape") {
     if (tool.value === "crop") cancelCrop();
-    else selectedId.value = null;
+    else selectedIds.value = [];
   } else if (key === "enter" && tool.value === "crop") {
     event.preventDefault();
     applyCrop();
-  } else if ((key === "delete" || key === "backspace") && selectedId.value != null) {
+  } else if ((key === "delete" || key === "backspace") && selectedIds.value.length) {
     event.preventDefault();
     deleteSelected();
   } else if (!mod && !event.altKey) {
@@ -1714,7 +1857,8 @@ function onKeyDown(event: KeyboardEvent) {
 
 watch(tool, (next, prev) => {
   if (editing.value) finishText();
-  selectedId.value = null;
+  closeCanvasContextMenu();
+  selectedIds.value = [];
   if (SHAPE_TOOLS.some((t) => t.id === next)) shapeTool.value = next;
   if (next === "crop") {
     toolBeforeCrop = prev;
@@ -1759,9 +1903,12 @@ function onDprChange() {
   draw();
 }
 
+watch([closeMenus, () => props.active, () => props.capture.id], closeCanvasContextMenu);
+
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("pointerdown", onWindowPointerDown, true);
+  window.addEventListener("blur", closeCanvasContextMenu);
   watchDpr();
   measureStage();
   resizeObserver = new ResizeObserver(() => {
@@ -1786,6 +1933,7 @@ watch(stage, (el, old) => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("pointerdown", onWindowPointerDown, true);
+  window.removeEventListener("blur", closeCanvasContextMenu);
   dprMedia?.removeEventListener("change", onDprChange);
   resizeObserver?.disconnect();
   cancelAnimationFrame(frame);
@@ -1815,6 +1963,7 @@ onBeforeUnmount(() => {
           @pointerup="onPointerUp"
           @pointercancel="onPointerUp"
           @dblclick="onDoubleClick"
+          @contextmenu.prevent="onCanvasContextMenu"
         />
         <!-- Apply and Cancel ride in the crop box's lower-right corner. -->
         <div v-if="cropActionsStyle" class="crop-actions" :style="cropActionsStyle" @pointerdown.stop>
@@ -1855,5 +2004,23 @@ onBeforeUnmount(() => {
       <FilePanel v-if="image && !opening && !floating.file" ref="insideFile" :state="fileState" @action="onFileAction" />
     </div>
 
+    <div
+      v-if="canvasContextMenuPos && selectedIds.length"
+      ref="canvasContextMenu"
+      class="menu-pop canvas-context-menu"
+      :style="{ left: `${canvasContextMenuPos.x}px`, top: `${canvasContextMenuPos.y}px` }"
+      role="menu"
+    >
+      <button class="menu-item" type="button" role="menuitem" @click="contextDuplicate">
+        <Icon name="copy" />
+        {{ selectedIds.length > 1 ? `Duplicate (${selectedIds.length})` : "Duplicate" }}
+        <kbd v-if="duplicateShortcutLabel">{{ duplicateShortcutLabel }}</kbd>
+      </button>
+      <button class="menu-item danger" type="button" role="menuitem" @click="contextDelete">
+        <Icon name="trash" />
+        {{ selectedIds.length > 1 ? `Delete (${selectedIds.length})` : "Delete" }}
+        <kbd>{{ isMac ? "⌫" : "Del" }}</kbd>
+      </button>
+    </div>
   </div>
 </template>

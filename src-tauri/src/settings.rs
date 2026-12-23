@@ -139,6 +139,9 @@ pub struct Settings {
     /// Default text annotation size, in screen points (6 to 2000).
     /// Updated when dragging a text box's corner or picking a size for text.
     pub text_size: u32,
+    /// Editor shortcut to duplicate selected annotation(s), e.g. "CmdOrCtrl+D".
+    /// Empty turns the keyboard shortcut off (the right-click menu still works).
+    pub duplicate_hotkey: String,
     /// Setup on Home is finished; until then the window opens at launch.
     pub onboarded: bool,
     /// Which setup step Home shows: "permission", "hotkeys" or "tray".
@@ -177,6 +180,7 @@ impl Default for Settings {
             background_color: "#dedede".into(),
             gutter: 0,
             text_size: 26,
+            duplicate_hotkey: "CmdOrCtrl+D".into(),
             onboarded: false,
             setup_step: String::new(),
         }
@@ -353,6 +357,9 @@ pub fn from_json(raw: &str) -> Result<Settings, String> {
     if !TEXT_SIZE.contains(&settings.text_size) {
         return Err("\"textSize\" must be between 6 and 2000.".into());
     }
+    if !settings.duplicate_hotkey.trim().is_empty() {
+        crate::hotkeys::parse(settings.duplicate_hotkey.trim())?;
+    }
     if !SETUP_STEPS.contains(&settings.setup_step.as_str()) {
         return Err("\"setupStep\" must be \"permission\", \"hotkeys\", \"tray\" or empty.".into());
     }
@@ -451,6 +458,7 @@ mod tests {
         assert_eq!(parsed.editor_position, "center");
         assert_eq!(parsed.gutter, 0);
         assert_eq!(parsed.text_size, 26);
+        assert_eq!(parsed.duplicate_hotkey, "CmdOrCtrl+D");
     }
 
     #[test]
@@ -536,6 +544,9 @@ mod tests {
         assert!(from_json(r#"{ "textSize": 2001 }"#).is_err());
         assert!(from_json(r#"{ "textSize": -1 }"#).is_err());
         assert!(from_json(r#"{ "textSize": "16px" }"#).is_err());
+        assert!(from_json(r#"{ "duplicateHotkey": "CmdOrCtrl+D" }"#).is_ok());
+        assert!(from_json(r#"{ "duplicateHotkey": "" }"#).is_ok());
+        assert!(from_json(r#"{ "duplicateHotkey": "not-a-key" }"#).is_err());
         assert!(from_json("[]").is_err());
     }
 }

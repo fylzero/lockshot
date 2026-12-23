@@ -123,6 +123,7 @@ export function installMock() {
     backgroundColor: "#dedede",
     gutter: 0,
     textSize: 26,
+    duplicateHotkey: "CmdOrCtrl+D",
     onboarded: !location.hash.includes("setup"),
     setupStep: "",
   };

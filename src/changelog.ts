@@ -10,6 +10,7 @@ export const CHANGELOG: ChangelogRelease[] = [
     version: "1.13.1",
     date: "December 22, 2026",
     notes: [
+      "Added annotation duplication and multi-selection in the editor: Command-click (Ctrl-click on Windows and Linux) to select multiple annotations and move, restyle, delete, or duplicate them together, press ⌘D (Ctrl+D) or right-click an annotation and choose Duplicate to place a copy nearby (with numbered steps auto-incrementing), and customize the duplicate shortcut under Settings › Hotkeys › In the editor (duplicateHotkey).",
       "Populated the macOS About Lockshot dialog with the proper application icon, copyright notice, MIT license info, and website link.",
     ],
   },

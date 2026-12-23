@@ -98,6 +98,10 @@ pub fn update_settings(
     next.text_size = next
         .text_size
         .clamp(*settings::TEXT_SIZE.start(), *settings::TEXT_SIZE.end());
+    next.duplicate_hotkey = next.duplicate_hotkey.trim().to_string();
+    if !next.duplicate_hotkey.is_empty() {
+        hotkeys::parse(&next.duplicate_hotkey)?;
+    }
     if next.launch_at_login != current.launch_at_login {
         autostart::apply(&app, next.launch_at_login)?;
     }

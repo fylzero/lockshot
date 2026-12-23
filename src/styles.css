@@ -2153,6 +2153,12 @@ button.top-bar-tab-close[data-pointer-over]:not(:disabled) {
   min-width: 13.5rem;
 }
 
+.menu-pop.canvas-context-menu {
+  position: fixed;
+  z-index: 65;
+  min-width: 12rem;
+}
+
 .top-bar-divider {
   flex-shrink: 0;
   width: 1px;
