@@ -7,6 +7,14 @@ export interface ChangelogRelease {
 /* Newest first. Add an entry with every version bump. */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.13.2",
+    date: "December 27, 2026",
+    notes: [
+      "Redesigned the macOS app icon to feature the simplified Lockshot glyph over the RazorKode dark teal ambient gradient.",
+      "Updated the About Lockshot dialog to display the simplified icon.",
+    ],
+  },
+  {
     version: "1.13.1",
     date: "December 22, 2026",
     notes: [

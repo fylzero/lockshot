@@ -22,10 +22,7 @@ pub const CHECK_FOR_UPDATES_ID: &str = "check-for-updates";
  */
 pub const QUIT_ID: &str = "app-quit";
 
-#[cfg(target_os = "macos")]
-const ABOUT_ICON_PNG: &[u8] = include_bytes!("../../app-icon-macos.png");
-#[cfg(not(target_os = "macos"))]
-const ABOUT_ICON_PNG: &[u8] = include_bytes!("../icons/128x128@2x.png");
+const ABOUT_ICON_PNG: &[u8] = include_bytes!("../../app-icon-glyph.png");
 
 const ABOUT_COMMENTS: &str =
     "Fast, open source screenshot and markup tool for macOS, Windows, and Linux.";
